@@ -4,7 +4,7 @@ import os
 import subprocess
 import urllib.request
 
-REPO = "Furkann5454/live-desktop"
+REPO = "Furkann5454/Desktop-Projects"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 with open(os.path.join(ROOT, "VERSION")) as f:
     VERSION = f.read().strip()
