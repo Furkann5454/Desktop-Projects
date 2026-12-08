@@ -12,7 +12,8 @@ a WebGL solar system scene (`scenes/solar-system/index.html`, single file).
 - New textures, data or example files: add their source and license to the
   matching `SOURCES.md`.
 - Never open the scene in a browser to test it; test it in the app (WebKitGTK).
-- The version is in `VERSION`; releases are tagged `vX.Y` on GitHub.
+- This folder is one project in the Desktop-Projects repository. The version is in
+  `VERSION`; its releases are tagged `live-desktop-vX.Y` on GitHub.
 
 ## Testing
 

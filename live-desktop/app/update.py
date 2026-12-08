@@ -1,24 +1,31 @@
-"""Finds out whether a newer release is on GitHub, and updates a git copy."""
+"""Finds out whether a newer release is on GitHub, and updates a git copy.
+
+The repository holds several projects; this app's releases are the ones tagged
+live-desktop-vX.Y."""
 import json
 import os
 import subprocess
 import urllib.request
 
 REPO = "Furkann5454/Desktop-Projects"
+TAG_PREFIX = "live-desktop-v"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 with open(os.path.join(ROOT, "VERSION")) as f:
     VERSION = f.read().strip()
 
 
 def latest():
-    """(version, release page) of the latest release; raises if unreachable."""
+    """(version, release page) of this app's newest release; raises if there is
+    none or GitHub cannot be reached."""
     request = urllib.request.Request(
-        f"https://api.github.com/repos/{REPO}/releases/latest",
+        f"https://api.github.com/repos/{REPO}/releases",
         headers={"User-Agent": "LiveDesktop",
                  "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(request, timeout=15) as r:
-        data = json.load(r)
-    return data["tag_name"].lstrip("v"), data["html_url"]
+        releases = json.load(r)
+    ours = [r for r in releases if not r["draft"] and not r["prerelease"]
+            and r["tag_name"].startswith(TAG_PREFIX)]
+    return ours[0]["tag_name"][len(TAG_PREFIX):], ours[0]["html_url"]
 
 
 def newer(version, than):
@@ -31,7 +38,10 @@ def newer(version, than):
 
 
 def is_git_copy():
-    return os.path.isdir(os.path.join(ROOT, ".git"))
+    """Was the app installed with git clone? (ROOT is a folder inside the clone.)"""
+    return subprocess.run(["git", "-C", ROOT, "rev-parse", "--git-dir"],
+                          capture_output=True, stdin=subprocess.DEVNULL
+                          ).returncode == 0
 
 
 def pull():
