@@ -48,7 +48,7 @@ with a comment. What is real data and what is illustrative is written in
 
 ```bash
 git clone https://github.com/Furkann5454/Desktop-Projects.git
-cd Desktop-Projects/live-desktop
+cd Desktop-Projects/Live-Desktop-Solar-System
 ./install.sh
 ```
 
