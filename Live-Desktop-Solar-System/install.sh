@@ -26,7 +26,6 @@ if [ "$1" != "--no-deps" ]; then
             gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-good \
             mpv ffmpeg yt-dlp git
     elif command -v dnf >/dev/null; then
-        # mpv comes from RPM Fusion on Fedora.
         sudo dnf install -y python3-gobject python3-xlib gtk4 libadwaita \
             webkitgtk6.0 gstreamer1-plugins-base gstreamer1-plugins-good \
             mpv ffmpeg-free yt-dlp git

@@ -39,7 +39,8 @@ with a comment. What is real data and what is illustrative is written in
 ## Requirements
 
 - Linux with an **X11** session (Wayland is not supported: the wallpaper windows
-  are set up through X11)
+  are set up through X11). `echo $XDG_SESSION_TYPE` prints `x11` if you are in
+  one. On Ubuntu, pick **Ubuntu on Xorg** with the gear button on the login screen.
 - Python 3, GTK 4, libadwaita, WebKitGTK 6.0, GStreamer, python-xlib
 - mpv (playback), ffmpeg (thumbnails, GIF conversion), yt-dlp (optional: adding
   videos from a link), git (optional: updating from the app)
@@ -59,12 +60,26 @@ To remove it from the menu: `./install.sh --uninstall`.
 
 You can also start it without installing: `python3 app/live_desktop.py`
 
+Tested on Ubuntu 24.04 with GNOME. The package names for Fedora and Arch are
+checked against their official repositories, but the app has not been run there.
+
+## First start
+
+Nothing changes on your desktop until you choose something. Pick the screen at
+the top left, then click a thumbnail under **Videos** or **Images**, or open
+**Live** for the solar system. When you close the window the app quits and your
+old wallpaper and panel colours come back; to keep the wallpaper running, turn on
+**Keep running when the window is closed** in Settings.
+
 ## Your own wallpapers
 
 - **Add file** in the app adds videos and images from anywhere on your computer.
 - Files you put into `examples/` are added to the list once. The six examples are
   only there to start with; delete them if you don't want them (sources and
   licenses: `examples/SOURCES.md`).
+- **Add from link** uses yt-dlp for video sites. If downloads fail, your
+  distribution's yt-dlp may be too old; install a newer one (for example with
+  `pipx install yt-dlp`).
 - Files downloaded with **Add from link** are kept in `~/.local/share/live-desktop/downloads`.
 - Settings are stored in `~/.config/live-desktop/`.
 
