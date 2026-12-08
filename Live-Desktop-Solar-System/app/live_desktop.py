@@ -1254,17 +1254,6 @@ class App(Adw.Application):
         if self.config["language"] not in dict(LANGUAGES):
             self.config["language"] = "en"
 
-        def moved(path):
-            # Before the app had its own repository the solar system was kept
-            # in a "solar-system" folder next to the code.
-            if (path.startswith(WEB_PREFIX)
-                    and path.endswith("/solar-system/index.html")):
-                return SOLAR_SYSTEM
-            return path
-        self.config["live"] = {
-            n: moved(p) for n, p in self.config["live"].items()}
-        for look in self.config["looks"].values():
-            look["live"] = {n: moved(p) for n, p in look["live"].items()}
         library = [p for p in self.config["library"] if os.path.exists(p)]
         if not library:
             folder = os.path.expanduser("~/Pictures/Wallpapers")
