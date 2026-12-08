@@ -1,0 +1,27 @@
+[Desktop Entry]
+Type=Application
+Name=Live Desktop
+Name[tr]=Canlı Masaüstü
+Comment=Animated wallpapers and panel colors
+Comment[tr]=Hareketli duvar kâğıdı ve panel renkleri
+Exec=python3 "@APP_DIR@/live_desktop.py"
+Icon=live-desktop
+Terminal=false
+Categories=Utility;Settings;
+StartupWMClass=io.github.furkann5454.LiveDesktop
+Actions=next;random;pause;
+
+[Desktop Action next]
+Name=Next wallpaper
+Name[tr]=Sonraki duvar kâğıdı
+Exec=gapplication action io.github.furkann5454.LiveDesktop next
+
+[Desktop Action random]
+Name=Random wallpaper
+Name[tr]=Rastgele duvar kâğıdı
+Exec=gapplication action io.github.furkann5454.LiveDesktop random
+
+[Desktop Action pause]
+Name=Pause / Resume
+Name[tr]=Duraklat / Sürdür
+Exec=gapplication action io.github.furkann5454.LiveDesktop toggle-pause
