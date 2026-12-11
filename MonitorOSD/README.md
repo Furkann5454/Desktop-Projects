@@ -6,8 +6,9 @@ more, without reaching for the buttons on the back of the monitor. It talks to
 the monitor over DDC/CI. It also covers the laptop screen, the refresh rate and
 the screen layout (laptop only, duplicate, extend, external only).
 
-Runs on Ubuntu (GNOME). Windows support is **experimental**: the same code has
-Windows modules, but this version has not been tested on Windows yet. The
+Runs on Ubuntu (GNOME) and Windows 10 and 11. It was first written for
+Windows and then brought to Ubuntu; this version is checked on Windows by an
+automatic test (see *Tested*). The
 interface is in English and Turkish (tray menu **Language**).
 
 ## Features
@@ -35,7 +36,8 @@ interface is in English and Turkish (tray menu **Language**).
 - Python 3 with Tk
 - **Ubuntu**: GNOME (tested on Ubuntu 24.04, GNOME 46, X11). The tray icon needs
   the *AppIndicator* extension, which Ubuntu enables by default.
-- **Windows** (experimental): Windows 10 or 11 with Python 3 from python.org
+- **Windows**: Windows 10 or 11 (Python 3 from python.org only when you run it
+  from the source code)
 
 ## Install
 
@@ -63,7 +65,7 @@ switching workspaces; the script frees them and saves the old binding in
 - To remove it: `bash ~/.local/share/monitorosd/app/linux/uninstall.sh`
   (add `--purge` to delete the settings too).
 
-**Windows (experimental)**
+**Windows**
 
 The easiest way: download `MonitorOSD-windows.zip` from this repository's
 Releases (a `monitorosd-v…` release), unpack it into a folder of your own (for
@@ -115,9 +117,9 @@ listed in `models.py`.
   hardware (checked with simulated monitors only), the learning tool on Linux,
   switching the screen layout for real (the layouts were only checked with
   GNOME's verify-only mode), switching inputs.
-- **Windows is not tested on a real PC in this version.** The Windows modules
-  come from a version that ran on Windows; the shared code changed since
-  (capabilities, models). On every change an automatic test on Windows
+- **Windows:** the app was first written for Windows and ran there; the shared
+  code changed since (capabilities, models) and this version has not yet been
+  used again on a PC with a monitor. On every change an automatic test on Windows
   (GitHub Actions, `.github/workflows/monitorosd-windows.yml`, no DDC/CI
   monitor there) runs the tests and checks that the app and the packaged exe
   start and keep running.

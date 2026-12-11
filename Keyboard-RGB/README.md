@@ -52,7 +52,8 @@ The preview has Turkish Q and US layouts, with or without a numpad
   https://openrgb.org/udev.
 - Music mode: PipeWire (`pw-record`), the default on Ubuntu 22.10 and later.
 - Screen color mode: an X11 session (Wayland does not let apps read the screen
-  this way).
+  this way). Ubuntu 25.10 and newer have only Wayland, so this mode stays dark
+  there; the other modes work.
 
 ## Install on Linux
 

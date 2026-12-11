@@ -39,7 +39,8 @@ with a comment. What is real data and what is illustrative is written in
 ## Requirements
 
 - Linux with an **X11** session (Wayland is not supported: the wallpaper windows
-  are set up through X11). `echo $XDG_SESSION_TYPE` prints `x11` if you are in
+  are set up through X11). On Ubuntu that means **Ubuntu 24.04 LTS**: Ubuntu
+  25.10 and newer start GNOME only on Wayland, and 22.04 has no WebKitGTK 6.0. `echo $XDG_SESSION_TYPE` prints `x11` if you are in
   one. On Ubuntu, pick **Ubuntu on Xorg** with the gear button on the login screen.
 - Python 3, GTK 4, libadwaita, WebKitGTK 6.0, GStreamer, python-xlib
 - mpv (playback), ffmpeg (thumbnails, GIF conversion), yt-dlp (optional: adding
