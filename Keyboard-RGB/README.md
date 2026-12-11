@@ -1,0 +1,116 @@
+# Keyboard RGB
+
+Light effects for an RGB keyboard on Linux: 18 modes (static, breathing,
+rainbow, fire, music, screen color, key-reactive effects and more), a live
+preview of the keyboard that lights up the keys you press, and a glass-style
+window with moving backgrounds. The effects color the whole keyboard at once.
+
+The interface is in English and Turkish (**Settings > Language**).
+
+## Which keyboards
+
+The app does not talk to keyboards itself; it sends each frame's color to one
+of these:
+
+- **OpenRGB**, for every keyboard [OpenRGB](https://openrgb.org) supports:
+  hundreds of USB keyboards and many laptops. OpenRGB must be installed and
+  running with its SDK server on. The app finds it by itself and paints every
+  device OpenRGB lists as a keyboard.
+- **HP Victus 16 (16-s0xxx)** laptops directly, without OpenRGB. Its single-zone
+  keyboard light is written to the laptop's embedded controller (EC). This is
+  done only on that exact model: on other laptops the same EC address controls
+  other things, so the app never writes it there.
+
+If neither finds a keyboard, the window says *No RGB keyboard found*. Hover the
+info text at the right of the preview to see which keyboards show the color.
+
+The preview has Turkish Q and US layouts, with or without a numpad
+(**Settings > Layout**); the first start picks one from your keyboard layout.
+
+## Requirements
+
+- Linux with systemd and Python 3 with GTK 3 (`python3-gi`, `gir1.2-gtk-3.0` on
+  Ubuntu). Tested on Ubuntu 24.04 (GNOME, X11).
+- For most keyboards: OpenRGB 0.5 or newer, with the SDK server started
+  (`openrgb --server`, or **SDK Server > Start Server** in its window).
+- Music mode: PipeWire (`pw-record`), the default on Ubuntu 22.10 and later.
+- Screen color mode: an X11 session (Wayland does not let apps read the screen
+  this way).
+
+## Install
+
+```bash
+git clone https://github.com/Furkann5454/Desktop-Projects.git
+cd Desktop-Projects/Keyboard-RGB
+bash install.sh
+```
+
+The script asks for your password once. It installs a small systemd service,
+the *gate*, that runs as root: it forwards key presses (key codes only, never
+text) for the reactive effects and the preview, and on the HP Victus 16 writes
+the keyboard color. Its socket is open only to your user's group. Everything
+else runs as your user from this folder; settings are saved in
+`~/.config/keyboard-rgb/settings.json`.
+
+Then open **Keyboard RGB** from the app menu.
+
+- Uninstall: `bash install.sh --uninstall`
+- After moving the folder or changing `keyboard_gate.py`, run `bash install.sh`
+  again.
+
+## Use
+
+- Click a mode card, or press 1-9 and 0 for the first ten modes.
+- **Colors**: the main and second color (used by the modes that show them),
+  presets, and solid colors that switch to *Static*.
+- **Settings**: light on/off (Space), speed, brightness, the default color the
+  keyboard returns to when the window closes, run in background, language,
+  layout and the window background.
+- **App** switch at the top: when off, the app writes the default color once
+  and then leaves the keyboard alone.
+- *Run in background*: closing the window keeps the effects running, and the
+  app starts hidden at login.
+
+Command line (with the app installed):
+
+```bash
+./keyboard_rgb.py status
+./keyboard_rgb.py mode rainbow
+./keyboard_rgb.py next
+./keyboard_rgb.py color ff0078 00c8ff
+./keyboard_rgb.py speed 70
+./keyboard_rgb.py brightness 40
+```
+
+## How it works
+
+| File | Runs as | Does |
+| --- | --- | --- |
+| `keyboard_rgb.py` | you | the window and the command line |
+| `keyboard_rgbd.py` | you | makes the effects (30 frames a second) and sends the color to OpenRGB and the gate |
+| `keyboard_gate.py` | root | forwards key presses; writes the color on the HP Victus 16 |
+| `install.sh` | you (asks for sudo) | embeds the gate in a systemd unit, adds the menu entry |
+
+The effects run only while the window is open (or hidden with *Run in
+background*); when it closes, the keyboard returns to the default color.
+
+## Adding another HP laptop
+
+If your laptop keeps its keyboard color at the same EC addresses (0x08, 0x09,
+0x0A for red, green, blue), its model name (from
+`/sys/class/dmi/id/product_name`) can be added to `EC_MODELS` in
+`keyboard_gate.py`. Do this only after checking it on that model: writing the
+wrong EC address can change fan or battery settings.
+
+## Known limits
+
+- One color for the whole keyboard; no per-key effects.
+- The OpenRGB connection uses OpenRGB's SDK protocol version 0 and puts each
+  keyboard into its custom (direct) mode. While the app runs, OpenRGB's own
+  effects on those keyboards are overridden.
+- Windows is not supported yet.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The mode icons are Google's Noto Animated Emoji
+under CC BY 4.0, see [icons/LICENSE.md](icons/LICENSE.md).
