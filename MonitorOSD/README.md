@@ -6,8 +6,9 @@ more, without reaching for the buttons on the back of the monitor. It talks to
 the monitor over DDC/CI. It also covers the laptop screen, the refresh rate and
 the screen layout (laptop only, duplicate, extend, external only).
 
-Runs on Ubuntu (GNOME) and Windows from the same code. The interface is in
-English and Turkish (tray menu **Language**).
+Runs on Ubuntu (GNOME). Windows support is **experimental**: the same code has
+Windows modules, but this version has not been tested on Windows yet. The
+interface is in English and Turkish (tray menu **Language**).
 
 ## Features
 
@@ -34,7 +35,7 @@ English and Turkish (tray menu **Language**).
 - Python 3 with Tk
 - **Ubuntu**: GNOME (tested on Ubuntu 24.04, GNOME 46, X11). The tray icon needs
   the *AppIndicator* extension, which Ubuntu enables by default.
-- **Windows**: Windows 10 or 11 with Python 3 from python.org
+- **Windows** (experimental): Windows 10 or 11 with Python 3 from python.org
 
 ## Install
 
@@ -62,7 +63,7 @@ switching workspaces; the script frees them and saves the old binding in
 - To remove it: `bash ~/.local/share/monitorosd/app/linux/uninstall.sh`
   (add `--purge` to delete the settings too).
 
-**Windows**
+**Windows (experimental)**
 
 Double-click `windows\install.bat`, or run it from a terminal. It installs pystray and
 Pillow with pip and adds MonitorOSD to the Start menu.
@@ -102,7 +103,8 @@ listed in `models.py`.
 
 - Ubuntu 24.04, GNOME 46, X11, with a Gigabyte G27Q20 over HDMI and a laptop
   with an AMD GPU: all settings read, brightness and hotkeys, refresh rate,
-  laptop brightness, tray menu, capabilities string.
+  laptop brightness, tray menu, capabilities string, English and Turkish
+  interface and switching between them.
 - **Not tested:** Wayland, other monitor models, more than one monitor on real
   hardware (checked with simulated monitors only), the learning tool on Linux,
   switching the screen layout for real (the layouts were only checked with
@@ -110,6 +112,13 @@ listed in `models.py`.
 - **Windows is not tested in this version.** The Windows modules come from a
   version that ran on Windows; the shared code changed since (capabilities, models)
   and `windows/install.bat` is new.
+
+## Problems
+
+Open an issue on GitHub with your monitor model, your system and the log file
+`monitorosd.log` (in `~/.config/monitorosd` on Ubuntu, next to `monitorosd.pyw`
+on Windows). The log holds monitor models and settings; error lines can contain
+folder paths with your user name, so look it over before you share it.
 
 ## License
 
