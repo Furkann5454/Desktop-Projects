@@ -1,6 +1,6 @@
 # Keyboard RGB
 
-Light effects for an RGB keyboard on Linux: 18 modes (static, breathing,
+Light effects for an RGB keyboard on Linux and Windows: 18 modes (static, breathing,
 rainbow, fire, music, screen color, key-reactive effects and more), a live
 preview of the keyboard that lights up the keys you press, and a glass-style
 window with moving backgrounds. The effects color the whole keyboard at once.
@@ -16,7 +16,7 @@ of these:
   hundreds of USB keyboards and many laptops. OpenRGB must be installed and
   running with its SDK server on. The app finds it by itself and paints every
   device OpenRGB lists as a keyboard.
-- **HP Victus 16 (16-s0xxx)** laptops directly, without OpenRGB. Its single-zone
+- **HP Victus 16 (16-s0xxx)** laptops directly, without OpenRGB (Linux only). Its single-zone
   keyboard light is written to the laptop's embedded controller (EC). This is
   done only on that exact model: on other laptops the same EC address controls
   other things, so the app never writes it there.
@@ -31,7 +31,9 @@ example a laptop's own keyboard and a USB keyboard next to it:
   light control*. If such a keyboard has RGB lighting, OpenRGB may support it.
 - When OpenRGB is not running, the card says so, with a link to openrgb.org.
 
-USB keyboards are matched to their OpenRGB device by USB vendor and product ID.
+On Windows the card lists the keyboards OpenRGB knows; other keyboards are not
+listed there. USB keyboards are matched to their OpenRGB device by USB vendor
+and product ID.
 Mice whose side buttons act as keys, and virtual keyboards (such as keyd's), are
 not listed. Key presses for the reactive effects come from every keyboard.
 
@@ -40,7 +42,7 @@ If no keyboard can be lit, the window says *No RGB keyboard found*.
 The preview has Turkish Q and US layouts, with or without a numpad
 (**Settings > Layout**); the first start picks one from your keyboard layout.
 
-## Requirements
+## Requirements (Linux)
 
 - Linux with systemd and Python 3 with GTK 3 (`python3-gi`, `gir1.2-gtk-3.0` on
   Ubuntu). Tested on Ubuntu 24.04 (GNOME, X11).
@@ -52,7 +54,7 @@ The preview has Turkish Q and US layouts, with or without a numpad
 - Screen color mode: an X11 session (Wayland does not let apps read the screen
   this way).
 
-## Install
+## Install on Linux
 
 ```bash
 git clone https://github.com/Furkann5454/Desktop-Projects.git
@@ -72,6 +74,30 @@ Then open **Keyboard RGB** from the app menu.
 - Uninstall: `bash install.sh --uninstall`
 - After moving the folder or changing `keyboard_gate.py`, run `bash install.sh`
   again.
+
+## Install on Windows
+
+1. Install [OpenRGB](https://openrgb.org) and start its SDK server
+   (**SDK Server > Start Server**; to have it on at every start, turn on its
+   automatic start with the server in OpenRGB's settings).
+2. Download `KeyboardRGB-windows.zip` from this repository's Releases (a
+   `keyboard-rgb-v…` release), unpack it anywhere and open
+   `KeyboardRGB\KeyboardRGB.exe`. Nothing else needs to be installed; GTK is
+   inside the folder.
+
+Settings are saved in `%APPDATA%\keyboard-rgb`. *Run in background* adds the
+app to your user's startup programs (the registry's Run key). Key presses for
+the reactive effects come from a keyboard hook that needs no admin rights.
+The same commands as on Linux work with `KeyboardRGB.exe status`, and so on.
+
+On Windows:
+
+- The music mode is not available yet.
+- The screen color mode has not been tested.
+- The package is checked on every change by an automatic test on Windows
+  (GitHub Actions): the app starts, its service answers, a key press reaches
+  the window, and a picture of the window is saved. It has not yet been used
+  with a real keyboard through OpenRGB on Windows.
 
 ## Use
 
@@ -106,6 +132,11 @@ Command line (with the app installed):
 | `keyboard_gate.py` | root | forwards key presses; writes the color on the HP Victus 16 |
 | `install.sh` | you (asks for sudo) | embeds the gate in a systemd unit, adds the menu entry |
 
+On Windows `KeyboardRGB.exe` is the window, and `KeyboardRGB.exe --service` the
+service; there is no gate. The package is built by
+[`.github/workflows/keyboard-rgb-windows.yml`](../.github/workflows/keyboard-rgb-windows.yml)
+with MSYS2's GTK and PyInstaller.
+
 The effects run only while the window is open (or hidden with *Run in
 background*); when it closes, the keyboard returns to the default color.
 
@@ -125,7 +156,6 @@ wrong EC address can change fan or battery settings.
 - The OpenRGB connection uses OpenRGB's SDK protocol version 0 and puts each
   keyboard into its custom (direct) mode. While the app runs, OpenRGB's own
   effects on those keyboards are overridden.
-- Windows is not supported yet.
 
 ## License
 

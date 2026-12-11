@@ -379,7 +379,7 @@ def keyboard_layout(name):
     y = 0.75
     if turkish:   # ISO: L-shaped Enter, extra key next to left Shift
         row(y, [('"', 41, 1)] + [(str(n % 10), n + 1, 1) for n in range(1, 11)]
-            + [("*", 12, 1), ("-", 13, 1), ("⌫", 14, 2)])
+            + [("*", 12, 1), ("-", 13, 1), (BACKSPACE, 14, 2)])
         row(y + 1, [("Tab", 15, 1.5)] + [(c, k, 1) for c, k in zip(
             "QWERTYUIOPĞÜ", [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27])])
         row(y + 2, [("Caps", 58, 1.75)] + [(c, k, 1) for c, k in zip(
@@ -389,7 +389,7 @@ def keyboard_layout(name):
             "ZXCVBNMÖÇ.", [44, 45, 46, 47, 48, 49, 50, 51, 52, 53])] + [("Shift", 54, 2.75)])
     else:         # ANSI: wide one-row Enter, backslash above it
         row(y, [("`", 41, 1)] + [(str(n % 10), n + 1, 1) for n in range(1, 11)]
-            + [("-", 12, 1), ("=", 13, 1), ("⌫", 14, 2)])
+            + [("-", 12, 1), ("=", 13, 1), (BACKSPACE, 14, 2)])
         row(y + 1, [("Tab", 15, 1.5)] + [(c, k, 1) for c, k in zip(
             "QWERTYUIOP[]", [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27])]
             + [("\\", 43, 1.5)])
@@ -420,6 +420,8 @@ def keyboard_layout(name):
     return keys, 19.25
 
 
+# Windows fonts have no ⌫ (it shows as a box there)
+BACKSPACE = "←" if WINDOWS else "⌫"
 LEGEND_FONT = "Ubuntu Sans Condensed SemiBold"   # key letters in the preview
 SERVICE_WAIT = 15          # seconds to wait for the service when the window opens
 SERVICE_WAIT_HIDDEN = 90   # seconds to wait at login (hidden start)
@@ -484,6 +486,8 @@ def gui(start_hidden=False, selftest=None):
         box-shadow: inset 0 1px alpha(currentColor, 0.18), 0 2px 0 alpha(black, 0.25);
         transition: all 200ms ease;
     }
+    /* the chosen card is already highlighted: no dotted focus frame (Windows draws one) */
+    .mode-card:focus { outline-style: none; }
     .mode-card:hover { background: linear-gradient(to bottom, alpha(currentColor, 0.20),
                                                    alpha(currentColor, 0.06)); }
     .mode-card.chosen {
