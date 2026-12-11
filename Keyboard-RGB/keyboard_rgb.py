@@ -252,9 +252,14 @@ def set_autostart(enabled):
     """With run in background on, start hidden at login."""
     if WINDOWS:   # the Run key of the user's registry
         import winreg
-        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                             r"Software\Microsoft\Windows\CurrentVersion\Run", 0,
-                             winreg.KEY_SET_VALUE)
+        run = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        try:
+            # the Run key may be missing on a fresh account: create it only when needed
+            key = (winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, run, 0, winreg.KEY_SET_VALUE)
+                   if enabled else
+                   winreg.OpenKey(winreg.HKEY_CURRENT_USER, run, 0, winreg.KEY_SET_VALUE))
+        except FileNotFoundError:   # turning off, and there is no Run key: nothing to remove
+            return
         with key:
             if enabled:
                 cmd = " ".join(f'"{c}"' for c in app_command()) + " --background"
