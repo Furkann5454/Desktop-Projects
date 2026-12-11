@@ -489,7 +489,11 @@ class App:
 
     def _on_learn(self):
         """Opens the learning tool in its own process; when it closes, the settings found are added to the panel."""
-        process = subprocess.Popen([sys.executable, os.path.join(config.app_dir(), "learn.py")])
+        if getattr(sys, "frozen", False):   # the packaged exe has no learn.py: it runs the tool itself
+            cmd = [sys.executable, "--learn"]
+        else:
+            cmd = [sys.executable, os.path.join(config.app_dir(), "learn.py")]
+        process = subprocess.Popen(cmd)
 
         def wait():
             process.wait()
@@ -734,6 +738,10 @@ def main():
         filename=os.path.join(config.data_dir(), "monitorosd.log"), level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8",
     )
+    if "--learn" in sys.argv:              # the learning tool (packaged exe: see _on_learn)
+        import learn
+        learn.Learner().root.mainloop()
+        return 0
     if not WINDOWS:
         return _main_linux()
     # Only one copy at a time (hotkeys cannot be registered twice).

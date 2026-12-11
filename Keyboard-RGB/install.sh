@@ -31,12 +31,22 @@ if [ "$1" = "--uninstall" ]; then
     exit 0
 fi
 
-# The window needs GTK 3 for Python
-if ! python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' 2>/dev/null; then
-    echo "GTK 3 for Python is missing. On Ubuntu / Debian:"
-    echo "    sudo apt install python3-gi gir1.2-gtk-3.0"
-    echo "(Fedora: sudo dnf install python3-gobject gtk3;  Arch: sudo pacman -S python-gobject gtk3)"
-    exit 1
+# The window needs GTK 3 for Python: install it if it is missing
+has_gtk() { python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' 2>/dev/null; }
+if ! has_gtk; then
+    echo "Installing GTK 3 for Python..."
+    if command -v apt-get >/dev/null; then
+        sudo apt-get install -y python3-gi python3-gi-cairo gir1.2-gtk-3.0
+    elif command -v dnf >/dev/null; then
+        sudo dnf install -y python3-gobject python3-cairo gtk3
+    elif command -v pacman >/dev/null; then
+        sudo pacman -S --needed --noconfirm python-gobject python-cairo gtk3
+    fi
+    if ! has_gtk; then
+        echo "GTK 3 for Python is still missing. Install python3-gi and GTK 3 with your"
+        echo "package manager, then run this script again."
+        exit 1
+    fi
 fi
 
 chmod +x "$DIR/keyboard_rgb.py" "$DIR/keyboard_rgbd.py"
