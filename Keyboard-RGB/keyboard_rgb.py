@@ -140,6 +140,19 @@ TR = {
     "App off": "Uygulama kapalı", "Light off": "Işık kapalı",
     "Window closed · default color": "Pencere kapalı · varsayılan renk",
     "No RGB keyboard found": "RGB klavye bulunamadı",
+    "No keyboard chosen": "Hiç klavye seçili değil",
+    # keyboards card
+    "KEYBOARDS": "KLAVYELER", "Built-in keyboard": "Dahili klavye",
+    "Laptop's own light": "Dizüstünün kendi ışığı", "through OpenRGB": "OpenRGB ile",
+    "No light control": "Işık kontrolü yok",
+    "Show the effects on this keyboard": "Efektler bu klavyede görünsün",
+    "The app knows no way to change this keyboard's color. If it has RGB lighting, "
+    "OpenRGB may support it: install OpenRGB and start its SDK server.":
+        "Uygulama bu klavyenin rengini değiştirmenin bir yolunu bilmiyor. RGB ışığı "
+        "varsa OpenRGB destekliyor olabilir: OpenRGB'yi kurup SDK sunucusunu aç.",
+    "No keyboard found": "Klavye bulunamadı",
+    "OpenRGB is not running: other RGB keyboards need it.":
+        "OpenRGB çalışmıyor: diğer RGB klavyeler için gerekli.",
 }
 # parts of the service's changing info lines
 TR_PARTS = [("FIRE MODE", "ALEV MODU"), ("Combo", "Kombo"), ("wpm", "kelime/dk"),
@@ -390,6 +403,8 @@ def gui(start_hidden=False):
     /* clear header bar: the background reaches the top of the window */
     window.tinted headerbar { background: transparent; box-shadow: none;
                               border-color: transparent; }
+    window.tinted scrolledwindow, window.tinted viewport { background: transparent;
+                                                           border: none; }
     /* glass switches: see-through track, shiny glass knob */
     window.tinted switch {
         background-color: alpha(white, 0.10);
@@ -715,7 +730,19 @@ def gui(start_hidden=False):
 
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
             box.set_border_width(16)
-            self.add(box)
+            # On a short screen the content scrolls instead of the window
+            # running off the bottom of the screen
+            scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                          vscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+                                          propagate_natural_height=True)
+            # the window opens centered on the screen under the mouse pointer
+            display = Gdk.Display.get_default()
+            _, px, py = display.get_default_seat().get_pointer().get_position()
+            monitor = display.get_monitor_at_point(px, py)
+            if monitor:
+                scroller.set_max_content_height(monitor.get_workarea().height - 80)
+            scroller.add(box)
+            self.add(scroller)
             self.body = box   # dimmed while the app is off
 
             # Preview + info
@@ -860,8 +887,14 @@ def gui(start_hidden=False):
             for n, (key, name) in enumerate(BACKDROPS):
                 bgrid.attach(self.backdrop_tile(key, name), n, 0, 1, 1)
             bcard.pack_start(bgrid, False, False, 0)
+            # Keyboards: every plugged-in keyboard; the RGB ones can be turned on/off
+            self.kbd_card = self.glass_card(tr("KEYBOARDS"))
+            self.kbd_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.kbd_card.pack_start(self.kbd_rows, False, False, 0)
+            self.kbd_state = None
+            box.pack_start(self.kbd_card, False, False, 0)
             box.pack_start(bcard, False, False, 0)
-            setting_parts += [cards, bcard]
+            setting_parts += [cards, self.kbd_card, bcard]
 
             # While the window (or the app running in the background) is open
             # the effects stay on: when this connection closes the service
@@ -881,7 +914,7 @@ def gui(start_hidden=False):
             self.connect("delete-event", self.on_delete)
             self.connect("destroy", self.on_destroy)
             hb.show_all()
-            box.show_all()
+            scroller.show_all()
             self.body.set_sensitive(self.enable.get_active())
             if not hidden:
                 self.show()
@@ -1088,6 +1121,54 @@ def gui(start_hidden=False):
             row.pack_start(val, False, False, 0)
             return row, sc
 
+        def show_keyboards(self, st):
+            """Fills the keyboards card from the service's list (only when it changed)."""
+            state = (st.get("keyboards", []), st.get("openrgb", False))
+            if state == self.kbd_state:
+                return
+            self.kbd_state = state
+            for child in self.kbd_rows.get_children():
+                child.destroy()
+            keyboards, openrgb = state
+            if not keyboards:
+                self.kbd_rows.pack_start(Gtk.Label(label=tr("No keyboard found"), xalign=0),
+                                         False, False, 0)
+            for k in keyboards:
+                row = Gtk.Box(spacing=8)
+                sw = Gtk.Switch(active=k["on"], valign=Gtk.Align.CENTER)
+                name = Gtk.Label(label=tr(k["name"]), xalign=0,
+                                 ellipsize=Pango.EllipsizeMode.END)
+                kind = Gtk.Label(xalign=1)
+                kind.get_style_context().add_class("description")
+                if k["id"]:
+                    kind.set_text(tr("Laptop's own light") if k["via"] == "HP"
+                                  else tr("through OpenRGB"))
+                    sw.set_tooltip_text(tr("Show the effects on this keyboard"))
+                    sw.connect("notify::active", lambda w, _, oid=k["id"]:
+                               send({"keyboard": oid, "on": w.get_active()}))
+                else:   # no known way to light it: shown dimmed, with the reason
+                    kind.set_text(tr("No light control"))
+                    sw.set_sensitive(False)
+                    name.set_sensitive(False)
+                    row.set_tooltip_text(tr(
+                        "The app knows no way to change this keyboard's color. If it has "
+                        "RGB lighting, OpenRGB may support it: install OpenRGB and start "
+                        "its SDK server."))
+                row.pack_start(sw, False, False, 0)
+                row.pack_start(name, True, True, 0)
+                row.pack_end(kind, False, False, 0)
+                self.kbd_rows.pack_start(row, False, False, 0)
+            if not openrgb:
+                hint = Gtk.Box(spacing=4)
+                lbl = Gtk.Label(label=tr("OpenRGB is not running: other RGB keyboards need it."),
+                                xalign=0, wrap=True)
+                lbl.get_style_context().add_class("description")
+                hint.pack_start(lbl, False, False, 0)
+                hint.pack_start(Gtk.LinkButton.new_with_label("https://openrgb.org",
+                                                              "openrgb.org"), False, False, 0)
+                self.kbd_rows.pack_start(hint, False, False, 0)
+            self.kbd_rows.show_all()
+
         # events
         def select_mode(self, key, send_cmd=True):
             if send_cmd:
@@ -1175,6 +1256,7 @@ def gui(start_hidden=False):
             names = st.get("outputs", [])
             self.info.set_tooltip_text(tr("Keyboards showing the color: ") + ", ".join(names)
                                        if names else None)
+            self.show_keyboards(st)
             if st["mode"] != self.mode:   # changed from the command line
                 self.select_mode(st["mode"], send_cmd=False)
             if self.power.get_active() == st.get("off", False):
@@ -1414,8 +1496,7 @@ def gui(start_hidden=False):
             b = self.get_child().get_allocation()
             x, y = min(a.x, b.x), a.y
             w = max(a.x + a.width, b.x + b.width) - x
-            # the content's size comes without its border: cover the bottom border too
-            h = b.y + b.height + self.get_child().get_border_width() - y
+            h = b.y + b.height - y
             cr.save()
             r = 12   # the theme's window corner radius
             cr.new_sub_path()

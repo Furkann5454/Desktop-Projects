@@ -59,6 +59,7 @@ DEFAULT_STATE = {
     "lang": "",       # "tr" or "en"; empty: the window picks one from the system language
     "backdrop": "still",   # window background (BACKGROUNDS)
     "layout": "",     # preview layout (LAYOUTS); empty: the window guesses it
+    "disabled": [],   # ids of the RGB keyboards the user turned off (see Outputs)
 }
 
 # Time of day mode: smooth blend between (hour, color) stops
@@ -96,6 +97,68 @@ def _key_columns():
 
 
 KEY_COLUMNS = _key_columns()
+# a device counts as a keyboard if it has these keys (A, Z, Space, Enter)
+KEYBOARD_KEYS = (30, 44, 57, 28)
+LONG_BITS = 64 if sys.maxsize > 2 ** 32 else 32
+
+
+def has_keys(bitmask, codes):
+    """Whether the hex KEY bitmask of /proc/bus/input/devices has every code."""
+    words = [int(w, 16) for w in bitmask.split()][::-1]   # least significant first
+    for code in codes:
+        i, bit = divmod(code, LONG_BITS)
+        if i >= len(words) or not words[i] >> bit & 1:
+            return False
+    return True
+
+
+def find_keyboards():
+    """The keyboards plugged into the computer: [(id, name, built in)].
+
+    One physical device shows up as several input devices (keys, media
+    keys, ...); they are grouped by bus, vendor and product. Virtual
+    keyboards (keyd, remote desktop) and mice whose extra buttons claim
+    keyboard keys are left out. The id is "bus:vendor:product" (as in
+    /proc/bus/input/devices, lowercase hex), the same id OpenRGB devices
+    are matched by.
+    """
+    try:
+        with open("/proc/bus/input/devices") as f:
+            text = f.read()
+    except OSError:
+        return []
+    groups = {}   # id -> [names, keyboard, mouse, built in]
+    for block in text.split("\n\n"):
+        info = {}
+        for line in block.splitlines():
+            if line[:2] in ("I:", "N:", "S:", "H:") or line.startswith("B: KEY="):
+                info[line[:7] if line.startswith("B: KEY=") else line[:2]] = line[3:].strip()
+        if "I:" not in info or info.get("S:", "").startswith("Sysfs=/devices/virtual"):
+            continue
+        ids = dict(part.split("=", 1) for part in info["I:"].split() if "=" in part)
+        builtin = ids.get("Bus") == "0011"   # i8042: a laptop's own keyboard
+        key = "builtin" if builtin else "%s:%s:%s" % (ids.get("Bus"), ids.get("Vendor"),
+                                                      ids.get("Product"))
+        g = groups.setdefault(key, [[], False, False, builtin])
+        g[0].append(" ".join(info.get("N:", "").split("=", 1)[-1].strip('"').split()))
+        handlers = info.get("H:", "").split("=", 1)[-1].split()
+        g[1] = g[1] or has_keys(info.get("B: KEY=", "")[4:], KEYBOARD_KEYS)
+        g[2] = g[2] or any(h.startswith("mouse") for h in handlers)
+    return [(key, "Built-in keyboard" if builtin else min(names, key=len), builtin)
+            for key, (names, kbd, mouse, builtin) in groups.items() if kbd and not mouse]
+
+
+def hid_id(location):
+    """"bus:vendor:product" of an OpenRGB location such as "HID: /dev/hidraw3"."""
+    if "/dev/hidraw" not in location:
+        return None
+    node = location.split("/dev/", 1)[1].split()[0]
+    try:
+        dev = os.path.basename(os.readlink(f"/sys/class/hidraw/{node}/device"))
+    except OSError:
+        return None
+    parts = dev.split(".")[0].split(":")   # 0003:1A2C:8525.0006
+    return ":".join(p.lower() for p in parts) if len(parts) == 3 else None
 
 
 class Gate:
@@ -196,7 +259,7 @@ class OpenRGB:
         self.sock = None
         self.buf = b""
         self.next_try = 0.0
-        self.devices = []   # (index, name, LED count) of every keyboard
+        self.devices = []   # (index, name, LED count, location) of every keyboard
 
     @property
     def files(self):
@@ -227,7 +290,7 @@ class OpenRGB:
 
     @staticmethod
     def parse_controller(blob):
-        """(type, name, LED count) from protocol 0 controller data, or None
+        """(type, name, LED count, location) from protocol 0 controller data, or None
         if the data does not have the expected shape."""
         o = 0
 
@@ -247,18 +310,21 @@ class OpenRGB:
             u("I")   # data size
             typ = u("i")
             name = text()
-            for _ in range(4):   # description, version, serial, location
+            for _ in range(3):   # description, version, serial
                 text()
+            location = text()
             modes = u("H")
             u("i")   # active mode
             for _ in range(modes):
                 text()
                 o += 9 * 4   # value, flags, speed min/max, colors min/max, speed, direction, color mode
-                o += u("H") * 4
+                n = u("H")   # colors (read first: "o += u()" would lose the 2 bytes)
+                o += n * 4
             for _ in range(u("H")):   # zones
                 text()
                 o += 4 * 4   # type, LEDs min/max/count
-                o += u("H")   # matrix
+                n = u("H")   # matrix
+                o += n
             for _ in range(u("H")):   # LEDs
                 text()
                 o += 4
@@ -267,7 +333,7 @@ class OpenRGB:
             return None
         if o + colors * 4 != len(blob):
             return None
-        return typ, name, colors
+        return typ, name, colors, location
 
     def connect(self):
         if self.sock or time.monotonic() < self.next_try:
@@ -281,7 +347,7 @@ class OpenRGB:
             for i in range(count):
                 info = self.parse_controller(self.request(i, self.REQUEST_CONTROLLER_DATA))
                 if info and info[0] == self.TYPE_KEYBOARD and info[2]:
-                    self.devices.append((i, info[1], info[2]))
+                    self.devices.append((i, info[1], info[2], info[3]))
                     # custom (direct) mode: the colors we send are shown as they are
                     self.sock.sendall(self.packet(i, self.SET_CUSTOM_MODE))
             self.sock.setblocking(False)
@@ -295,14 +361,15 @@ class OpenRGB:
         self.sock = None
         self.devices = []
 
-    def write(self, rgb):
+    def paint(self, device, rgb):
+        """Gives every LED of one device (an entry of self.devices) the color."""
         if not self.sock:
             return
+        i, _, n, _ = device
+        colors = bytes(rgb + [0]) * n
         try:
-            for i, _, n in self.devices:
-                colors = bytes(rgb + [0]) * n
-                self.sock.sendall(self.packet(i, self.UPDATE_LEDS,
-                                              struct.pack("<IH", 6 + len(colors), n) + colors))
+            self.sock.sendall(self.packet(i, self.UPDATE_LEDS,
+                                          struct.pack("<IH", 6 + len(colors), n) + colors))
         except OSError:   # BlockingIOError included: OpenRGB is stuck, reconnect later
             self.close()
 
@@ -333,24 +400,81 @@ class OpenRGB:
 
 
 class Outputs:
-    """Every place the color goes: the gate (HP Victus EC) and OpenRGB."""
+    """Every place the color goes: the gate (HP Victus EC) and OpenRGB.
 
-    def __init__(self):
+    Each RGB keyboard has an id ("ec", or "openrgb:" + its name in OpenRGB);
+    the user can turn each one off (disabled). A keyboard turned off gets
+    the default color once and is then left alone.
+    """
+
+    def __init__(self, disabled):
         self.gate = Gate()
         self.openrgb = OpenRGB()
         self.last = None
+        self.disabled = set(disabled)
+        self.keyboards = []   # find_keyboards(), refreshed every few seconds
+        self.next_scan = 0.0
 
     @property
     def files(self):
         return self.gate.files + self.openrgb.files
 
+    def rgb_devices(self):
+        """[(id, name, OpenRGB device or None)] of every RGB keyboard."""
+        out = [("ec", "HP Victus", None)] if self.gate.ec else []
+        seen = set()
+        for dev in self.openrgb.devices:
+            name = dev[1]
+            n = 2
+            while name in seen:   # two keyboards of the same model
+                name = f"{dev[1]} #{n}"
+                n += 1
+            seen.add(name)
+            out.append(("openrgb:" + name, name, dev))
+        return out
+
     @property
     def names(self):
         """Names of the keyboards that show the color."""
-        return ((["HP Victus"] if self.gate.ec else [])
-                + [name for _, name, _ in self.openrgb.devices])
+        return [name for oid, name, _ in self.rgb_devices() if oid not in self.disabled]
+
+    def listing(self):
+        """Every keyboard for the window: the plugged-in ones, each with the
+        RGB output that lights it (if any), plus RGB keyboards OpenRGB knows
+        that were not matched to one of them (wireless receivers, laptops)."""
+        rgb = self.rgb_devices()
+        by_hid = {hid_id(dev[3]): (oid, name) for oid, name, dev in rgb if dev}
+        used, rows = set(), []
+        for kid, name, builtin in self.keyboards:
+            out = None
+            if builtin and self.gate.ec:
+                out = ("ec", "HP Victus")
+            elif kid in by_hid:
+                out = by_hid[kid]
+            if out:
+                used.add(out[0])
+            rows.append({"id": out[0] if out else None, "name": name, "builtin": builtin,
+                         "via": ("HP" if out[0] == "ec" else "OpenRGB") if out else "",
+                         "on": bool(out) and out[0] not in self.disabled})
+        for oid, name, _ in rgb:
+            if oid not in used:
+                rows.append({"id": oid, "name": name, "builtin": oid == "ec",
+                             "via": "HP" if oid == "ec" else "OpenRGB",
+                             "on": oid not in self.disabled})
+        return rows
+
+    def set_enabled(self, oid, on, default):
+        if on:
+            self.disabled.discard(oid)
+        elif oid not in self.disabled:
+            self.disabled.add(oid)
+            self.paint(oid, [int(c) for c in default])   # leave it in the default color
+        self.last = None   # send the current color again
 
     def connect(self):
+        if time.monotonic() >= self.next_scan:   # keyboards plugged in or removed
+            self.next_scan = time.monotonic() + 3
+            self.keyboards = find_keyboards()
         gate, orgb = self.gate.ec, bool(self.openrgb.sock)
         self.gate.connect()
         self.openrgb.connect()
@@ -365,8 +489,17 @@ class Outputs:
         if rgb == self.last:
             return
         self.last = rgb
-        self.gate.write(rgb)
-        self.openrgb.write(rgb)
+        for oid, _, _ in self.rgb_devices():
+            if oid not in self.disabled:
+                self.paint(oid, rgb)
+
+    def paint(self, oid, rgb):
+        for did, _, dev in self.rgb_devices():
+            if did == oid:
+                if dev:
+                    self.openrgb.paint(dev, rgb)
+                else:
+                    self.gate.write(rgb)
 
     def read(self, ready):
         """Key presses from the gate; also drains OpenRGB."""
@@ -463,7 +596,7 @@ class Daemon:
             pass
         if self.state["mode"] not in MODES:
             self.state["mode"] = "static"
-        self.out = Outputs()
+        self.out = Outputs(self.state["disabled"])
         self.out.set_default(self.state["default_color"])
         self.audio = Audio()
         self.clients = []
@@ -531,6 +664,12 @@ class Daemon:
             if key in cmd:
                 self.state[key] = bool(cmd[key])
                 changed = True
+        # {"keyboard": id, "on": bool}: turn one RGB keyboard on or off
+        if isinstance(cmd.get("keyboard"), str) and "on" in cmd:
+            self.out.set_enabled(cmd["keyboard"], bool(cmd["on"]),
+                                 self.state["default_color"])
+            self.state["disabled"] = sorted(self.out.disabled)
+            changed = True
         # Live data from the window (not saved)
         if isinstance(cmd.get("screen"), list) and len(cmd["screen"]) == 3:
             self.screen = [max(0, min(255, int(c))) for c in cmd["screen"]]
@@ -538,7 +677,8 @@ class Daemon:
             self.save()
         return dict(self.state, current=list(self.out.last or [0, 0, 0]),
                     info=self.info, modes=MODES, active=self.active,
-                    outputs=self.out.names)
+                    outputs=self.out.names, keyboards=self.out.listing(),
+                    openrgb=bool(self.out.openrgb.sock))
 
     def push_presses(self, codes):
         """Sends the key codes to the subscribed windows right away (preview).
@@ -837,7 +977,8 @@ class Daemon:
                 self.info = "Window closed · default color"
                 self.out.write(self.state["default_color"])
             if self.active and not self.out.names:
-                self.info = "No RGB keyboard found"
+                self.info = ("No keyboard chosen" if self.out.rgb_devices()
+                             else "No RGB keyboard found")
             last = now
 
         # On the way out (for example at shutdown) leave the keyboard in the default color

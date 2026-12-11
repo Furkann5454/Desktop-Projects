@@ -21,8 +21,21 @@ of these:
   done only on that exact model: on other laptops the same EC address controls
   other things, so the app never writes it there.
 
-If neither finds a keyboard, the window says *No RGB keyboard found*. Hover the
-info text at the right of the preview to see which keyboards show the color.
+**Settings > Keyboards** lists every keyboard plugged into the computer, for
+example a laptop's own keyboard and a USB keyboard next to it:
+
+- Keyboards the app can light have a switch: turn off the ones that should not
+  show the effects. A keyboard turned off is set to the default color once and
+  then left alone.
+- Keyboards with no known way to change their color are shown dimmed as *No
+  light control*. If such a keyboard has RGB lighting, OpenRGB may support it.
+- When OpenRGB is not running, the card says so, with a link to openrgb.org.
+
+USB keyboards are matched to their OpenRGB device by USB vendor and product ID.
+Mice whose side buttons act as keys, and virtual keyboards (such as keyd's), are
+not listed. Key presses for the reactive effects come from every keyboard.
+
+If no keyboard can be lit, the window says *No RGB keyboard found*.
 
 The preview has Turkish Q and US layouts, with or without a numpad
 (**Settings > Layout**); the first start picks one from your keyboard layout.
@@ -65,7 +78,7 @@ Then open **Keyboard RGB** from the app menu.
   presets, and solid colors that switch to *Static*.
 - **Settings**: light on/off (Space), speed, brightness, the default color the
   keyboard returns to when the window closes, run in background, language,
-  layout and the window background.
+  layout, which keyboards show the effects, and the window background.
 - **App** switch at the top: when off, the app writes the default color once
   and then leaves the keyboard alone.
 - *Run in background*: closing the window keeps the effects running, and the
@@ -104,6 +117,8 @@ wrong EC address can change fan or battery settings.
 
 ## Known limits
 
+- The OpenRGB connection was checked against a stand-in server written from
+  OpenRGB's protocol description, not yet against OpenRGB itself.
 - One color for the whole keyboard; no per-key effects.
 - The OpenRGB connection uses OpenRGB's SDK protocol version 0 and puts each
   keyboard into its custom (direct) mode. While the app runs, OpenRGB's own
