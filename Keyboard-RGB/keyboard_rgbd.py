@@ -888,7 +888,8 @@ class Daemon:
         return dict(self.state, current=list(self.out.last or [0, 0, 0]),
                     info=self.info, modes=MODES, active=self.active,
                     outputs=self.out.names, keyboards=self.out.listing(),
-                    openrgb=bool(self.out.openrgb.sock))
+                    openrgb=bool(self.out.openrgb.sock),
+                    sound=self.audio.available)   # music mode: the audio output is heard
 
     def push_presses(self, codes):
         """Sends the key codes to the subscribed windows right away (preview).
