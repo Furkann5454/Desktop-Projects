@@ -1,0 +1,109 @@
+# MonitorOSD
+
+A desktop panel for your external monitor's own settings: brightness, contrast,
+input source, colour temperature, RGB gain, sharpness, volume, OSD language and
+more, without reaching for the buttons on the back of the monitor. It talks to
+the monitor over DDC/CI. It also covers the laptop screen, the refresh rate and
+the screen layout (laptop only, duplicate, extend, external only).
+
+Runs on Ubuntu (GNOME) and Windows from the same code. The interface is in
+Turkish.
+
+## Features
+
+- Monitor settings over DDC/CI. The app reads the monitor's capabilities string
+  and shows only the settings, input sources, colour temperatures and languages
+  that monitor reports.
+- Laptop screen brightness
+- Refresh rate and screen layout (GNOME's Super+P / Windows' Win+P choices)
+- Profiles: saved sets of values (for example Day, Night, Film), one click or a
+  hotkey to switch
+- Hotkeys: Ctrl+Alt+↑/↓ brightness, Ctrl+Alt+P next profile
+- Tray icon; the panel opens and closes from it
+- Safe input switching: after switching to an input with no picture, the app
+  switches back by itself unless you press Ctrl+Alt+Enter to keep it
+
+## Requirements
+
+- A monitor with DDC/CI turned on (usually in the monitor's own menu, often on by
+  default). Laptop panels do not use DDC/CI; the app controls them through the OS.
+- Python 3 with Tk
+- **Ubuntu**: GNOME (tested on Ubuntu 24.04, GNOME 46, X11). The tray icon needs
+  the *AppIndicator* extension, which Ubuntu enables by default.
+- **Windows**: Windows 10 or 11 with Python 3 from python.org
+
+## Install
+
+```bash
+git clone https://github.com/Furkann5454/Desktop-Projects.git
+cd Desktop-Projects/MonitorOSD
+```
+
+**Ubuntu**
+
+```bash
+bash kur.sh
+```
+
+The script asks for your password once: it installs the packages with apt, turns
+on the `i2c-dev` module and adds a udev rule so your user can talk to the
+monitor without root. It copies the app to `~/.local/share/monitorosd`, adds it
+to the application menu and registers the hotkeys. GNOME uses Ctrl+Alt+↑/↓ for
+switching workspaces; the script frees them and saves the old binding in
+`~/.config/monitorosd/gnome-kisayol-yedek.txt`.
+
+- `bash kur.sh --autostart` also starts it in the background when you log in.
+- `bash kur.sh --nvidia-i2c` is for NVIDIA's proprietary driver when DDC/CI does
+  not answer.
+- To remove it: `bash ~/.local/share/monitorosd/app/linux/uninstall.sh`
+  (add `--purge` to delete the settings too).
+
+**Windows**
+
+Double-click `windows\kur.bat`, or run it from a terminal. It installs pystray and
+Pillow with pip and adds MonitorOSD to the Start menu.
+`windows\kur.bat --autostart` also starts it at login;
+`windows\kur.bat --uninstall` removes the shortcuts.
+
+## Settings
+
+The tray menu has **Ayar dosyasını aç (config.json)**. The file is at
+`~/.config/monitorosd/config.json` on Ubuntu and next to `monitorosd.pyw` on
+Windows. It holds the profiles, hotkeys and panel options. Each key has a comment
+in `config.py`.
+
+- `inputs`: empty by default, so the input sources come from the monitor. To
+  name them yourself: `[{"name": "PC", "value": 15}, {"name": "Console", "value": 17}]`
+  (MCCS values: 15 DisplayPort 1, 16 DisplayPort 2, 17 HDMI 1, 18 HDMI 2).
+- `laptop_side`: on Ubuntu, which side of the monitor the laptop screen goes when
+  you pick *Extend* (`"left"` or `"right"`).
+
+## Monitor-specific data
+
+Everything a monitor reports about itself is read at run time. `models.py` holds
+the few things a monitor cannot report: a colour temperature table that does not
+follow the standard, refresh rates the current cable may not offer, and the
+monitor's own OSD menu for the learning tool. It has an entry for the Gigabyte
+G27Q20; add your model there if it needs one.
+
+The learning tool (`ogren.py`, tray menu **Monitör ayarlarını öğren…**) finds the
+DDC/CI codes for menu settings that are not in the MCCS standard, such as
+Overdrive or Black Equalizer. It only reads from the monitor while you change the
+setting with the monitor's own buttons. It appears only for models whose menu is
+listed in `models.py`.
+
+## Tested
+
+- Ubuntu 24.04, GNOME 46, X11, with a Gigabyte G27Q20 over HDMI and a laptop
+  with an AMD GPU: all settings read, brightness and hotkeys, refresh rate,
+  laptop brightness, tray menu, capabilities string.
+- **Not tested:** Wayland, other monitor models, the learning tool on Linux,
+  switching the screen layout for real (the layouts were only checked with
+  GNOME's verify-only mode), switching inputs.
+- **Windows is not tested in this version.** The Windows modules come from a
+  version that ran on Windows; the shared code changed since (capabilities, models)
+  and `windows/kur.bat` is new.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
