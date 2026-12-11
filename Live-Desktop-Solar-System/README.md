@@ -44,6 +44,10 @@ with a comment. What is real data and what is illustrative is written in
 - Python 3, GTK 4, libadwaita, WebKitGTK 6.0, GStreamer, python-xlib
 - mpv (playback), ffmpeg (thumbnails, GIF conversion), yt-dlp (optional: adding
   videos from a link), git (optional: updating from the app)
+- Optional: the [Open Bar](https://extensions.gnome.org/extension/6580/open-bar/)
+  GNOME extension, only for the **Colors** tab (panel colours from the wallpaper).
+  Install it from extensions.gnome.org or with the *Extension Manager* app. The
+  rest of the app works without it.
 
 ## Install
 
@@ -97,7 +101,21 @@ app/        the app (Python, GTK 4)
 scenes/     live scenes shipped with the app
 examples/   example wallpapers
 data/       desktop entry and icon
+tests/      automated tests
 ```
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+They check the update version check, the wallpaper grouping for many screen
+sizes, that every text has a Turkish translation, that the window opens in both
+languages, and that the solar system scene loads in WebKitGTK without errors and
+answers the music level. The window and scene tests need a graphical session
+(they show a small window for a moment) and are skipped without one. Nothing on
+your desktop changes: the window test uses its own settings folders.
 
 ## License
 

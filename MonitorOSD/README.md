@@ -113,6 +113,17 @@ listed in `models.py`.
   version that ran on Windows; the shared code changed since (capabilities, models)
   and `windows/install.bat` is new.
 
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+They need no monitor and do not touch your settings: the capabilities string
+parser and the pages built from it, config.json checks, hotkey names, that every
+text has a Turkish translation, and the controller with several simulated
+monitors (each found, selected and written to on its own).
+
 ## Problems
 
 Open an issue on GitHub with your monitor model, your system and the log file
