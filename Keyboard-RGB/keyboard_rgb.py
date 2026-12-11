@@ -1709,7 +1709,8 @@ def gui(start_hidden=False, selftest=None):
             press = win.got_press if WINDOWS else None   # Linux: needs the root gate
             lines = [f"platform: {sys.platform}", f"service: mode {st['mode']}",
                      f"keyboards: {st.get('keyboards')}", f"info: {st.get('info')}",
-                     f"music: sound output {'found' if music.get('sound') else 'not found'}",
+                     f"music: sound output {'found' if music.get('sound') else 'not found'}"
+                     f" ({music.get('sound_error')})",
                      f"window: {alloc.width}x{alloc.height}",
                      f"key press: {'skipped' if press is None else press}"]
             with open(selftest + ".txt", "w") as f:

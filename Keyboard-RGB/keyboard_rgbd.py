@@ -723,6 +723,7 @@ class WinMeter:
         self.enum = self.device = self.meter = None
         self.opened = 0.0
         self.ok = False
+        self.error = None   # why the speakers could not be opened (for the self-test)
         self.open()
 
     def guid(self, text):
@@ -763,8 +764,10 @@ class WinMeter:
                       c.c_uint(0x17), None, c.byref(meter))
             self.meter = meter
             self.ok = True
-        except OSError:   # no speakers (or no audio service): the music mode stays dark
+            self.error = None
+        except OSError as exc:   # no speakers (or no audio service): the music mode stays dark
             self.close()
+            self.error = f"{exc.winerror & 0xFFFFFFFF:#010x}" if exc.winerror else str(exc)
 
     def peak(self):
         """The current peak (0..1); 0 when there are no speakers."""
@@ -889,7 +892,8 @@ class Daemon:
                     info=self.info, modes=MODES, active=self.active,
                     outputs=self.out.names, keyboards=self.out.listing(),
                     openrgb=bool(self.out.openrgb.sock),
-                    sound=self.audio.available)   # music mode: the audio output is heard
+                    sound=self.audio.available,   # music mode: the audio output is heard
+                    sound_error=self.audio.meter and self.audio.meter.error)
 
     def push_presses(self, codes):
         """Sends the key codes to the subscribed windows right away (preview).
