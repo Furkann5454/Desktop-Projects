@@ -1,0 +1,75 @@
+# Builds Keyboard RGB for Windows: a folder with KeyboardRGB.exe and the GTK it
+# needs (MSYS2 + PyInstaller), zipped. The packaged app then runs its own
+# self-test on Windows (service, keyboard hook, window picture). The zip, the
+# picture and the test results are kept as the run's artifacts; when a
+# keyboard-rgb-v* release is published, the zip is attached to it.
+name: Keyboard RGB for Windows
+
+on:
+  push:
+    branches: [main]
+    paths: ["Keyboard-RGB/**", ".github/workflows/keyboard-rgb-windows.yml"]
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'keyboard-rgb-v')
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            zip
+            mingw-w64-ucrt-x86_64-gtk3
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-gobject
+            mingw-w64-ucrt-x86_64-python-cairo
+            mingw-w64-ucrt-x86_64-pyinstaller
+            mingw-w64-ucrt-x86_64-pyinstaller-hooks-contrib
+
+      - name: Build
+        working-directory: Keyboard-RGB
+        run: |
+          pyinstaller --noconfirm --windowed --name KeyboardRGB \
+            --add-data "icons:icons" --add-data "keyboard-rgb.png:." \
+            --hidden-import keyboard_rgbd keyboard_rgb.py
+          cp README.md LICENSE dist/KeyboardRGB/
+          cp icons/LICENSE.md dist/KeyboardRGB/ICONS-LICENSE.md
+          (cd dist && zip -qr ../KeyboardRGB-windows.zip KeyboardRGB)
+
+      - name: Self-test
+        working-directory: Keyboard-RGB
+        run: |
+          code=0
+          timeout 180 ./dist/KeyboardRGB/KeyboardRGB.exe --selftest "$(cygpath -w "$PWD/selftest.png")" || code=$?
+          cat selftest.png.txt || echo "no self-test results"
+          exit $code
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: KeyboardRGB-windows
+          path: |
+            Keyboard-RGB/KeyboardRGB-windows.zip
+            Keyboard-RGB/selftest.png
+            Keyboard-RGB/selftest.png.txt
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" Keyboard-RGB/KeyboardRGB-windows.zip --clobber

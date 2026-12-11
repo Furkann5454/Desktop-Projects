@@ -7,20 +7,25 @@
   keyboard_rgb.py next                    go to the next mode
   keyboard_rgb.py color ff0078 [00c8ff]   set the main (and second) color
   keyboard_rgb.py speed 70 | brightness 40
+
+On Windows the same commands work with KeyboardRGB.exe (the packaged app).
 """
 
 import colorsys
 import json
 import os
 import random
-import socket
 import subprocess
 import sys
+import threading
 import time
 
-APP_DIR = os.path.dirname(os.path.realpath(__file__))   # the app's folder
-SOCK_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}",
-                         "keyboard-rgb.sock")
+import keyboard_rgbd as service
+
+WINDOWS = service.WINDOWS
+FROZEN = getattr(sys, "frozen", False)   # the packaged Windows app (PyInstaller)
+# the app's folder (in the packaged app: where its data files were unpacked)
+APP_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.realpath(__file__)))
 SCREEN_ROWS = 12   # screen color mode: number of horizontal strips sampled
 AUTOSTART = os.path.expanduser("~/.config/autostart/keyboard-rgb.desktop")
 LOGO = os.path.join(APP_DIR, "keyboard-rgb.png")
@@ -134,6 +139,7 @@ TR = {
     "Color cycle": "Renk döngüsü", "Key ripples": "Tuşlara tepki",
     "Expand / collapse": "Aç / kapat",
     "Service not responding": "Servis yanıt vermiyor",
+    "Music mode is not available on Windows yet": "Müzik modu Windows'ta henüz yok",
     "keyboard-rgb service is not running": "keyboard-rgb servisi çalışmıyor",
     "Keyboards showing the color: ": "Rengi gösteren klavyeler: ",
     # info lines from the service
@@ -194,23 +200,34 @@ PRESETS = [
 ]
 
 
+def app_command():
+    """The command that starts this app (the .exe in the packaged Windows app)."""
+    if FROZEN:
+        return [sys.executable]
+    return [sys.executable, os.path.realpath(__file__)]
+
+
 def start_daemon():
     """Starts the effect service (keyboard_rgbd.py) as the user, in the background."""
-    subprocess.Popen([sys.executable, "-I", os.path.join(APP_DIR, "keyboard_rgbd.py")],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
+    if FROZEN:
+        cmd = [sys.executable, "--service"]
+    else:
+        cmd = [sys.executable, "-I", os.path.join(APP_DIR, "keyboard_rgbd.py")]
+    if WINDOWS:   # no console window; keeps running when the window closes
+        extra = {"creationflags": subprocess.DETACHED_PROCESS
+                 | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+    else:
+        extra = {"start_new_session": True}
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, **extra)
 
 
 def connect():
     """Connects to the effect service; if it is not running, starts it and waits ~3 s."""
     for i in range(31):
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(2)
         try:
-            s.connect(SOCK_PATH)
-            return s
+            return service.ipc_socket()
         except OSError:
-            s.close()
             if i == 30:
                 raise
             if i == 0:
@@ -233,6 +250,21 @@ def send(cmd=None):
 
 def set_autostart(enabled):
     """With run in background on, start hidden at login."""
+    if WINDOWS:   # the Run key of the user's registry
+        import winreg
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                             r"Software\Microsoft\Windows\CurrentVersion\Run", 0,
+                             winreg.KEY_SET_VALUE)
+        with key:
+            if enabled:
+                cmd = " ".join(f'"{c}"' for c in app_command()) + " --background"
+                winreg.SetValueEx(key, "KeyboardRGB", 0, winreg.REG_SZ, cmd)
+            else:
+                try:
+                    winreg.DeleteValue(key, "KeyboardRGB")
+                except FileNotFoundError:
+                    pass
+        return
     if not enabled:
         if os.path.exists(AUTOSTART):
             os.remove(AUTOSTART)
@@ -245,8 +277,16 @@ def set_autostart(enabled):
                 "X-GNOME-Autostart-enabled=true\n")
 
 
+def windows_turkish(lang_id):
+    """Whether a Windows language id (LANGID) is Turkish (primary language 0x1F)."""
+    return lang_id & 0x3FF == 0x1F
+
+
 def system_language():
     """'tr' if the system language is Turkish, otherwise 'en'."""
+    if WINDOWS:
+        import ctypes
+        return "tr" if windows_turkish(ctypes.windll.kernel32.GetUserDefaultUILanguage()) else "en"
     for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
         if os.environ.get(var):
             return "tr" if os.environ[var].startswith("tr") else "en"
@@ -254,7 +294,10 @@ def system_language():
 
 
 def guess_layout():
-    """Preview layout from the first keyboard layout of GNOME (or X11)."""
+    """Preview layout from the first keyboard layout of GNOME (or X11, or Windows)."""
+    if WINDOWS:
+        import ctypes
+        return "tr" if windows_turkish(ctypes.windll.user32.GetKeyboardLayout(0)) else "us"
     try:
         out = subprocess.run(["gsettings", "get", "org.gnome.desktop.input-sources",
                               "sources"], capture_output=True, text=True, timeout=2).stdout
@@ -382,7 +425,7 @@ ICON_FPS = 30   # playback speed of the icon strips
 RIPPLE_LIFE = 0.9   # key ripples background: seconds a ripple spreads and fades
 
 
-def gui(start_hidden=False):
+def gui(start_hidden=False, selftest=None):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
@@ -901,7 +944,7 @@ def gui(start_hidden=False):
             # returns to the default color. Status requests use it too.
             self.connect_hold()
             self.ev = None
-            self.ev_watch = 0
+            self.got_press = False   # a key press arrived (checked by --selftest)
             self.closed = False   # the old window closes when the language changes
             self.connect_events()
 
@@ -1268,43 +1311,30 @@ def gui(start_hidden=False):
             self.req({"hold": True})
 
         def connect_events(self):
-            """Subscribes to the service; key presses arrive on this connection at once."""
-            if self.closed:
-                return False
-            try:
-                self.ev = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                self.ev.connect(SOCK_PATH)
-                self.ev.sendall(b'{"subscribe": true}\n')
-                self.ev.setblocking(False)
-            except OSError:
-                GLib.timeout_add_seconds(2, self.connect_events)
-                return False
-            self.ev_buf = b""
-            self.ev_watch = GLib.io_add_watch(
-                self.ev.fileno(), GLib.PRIORITY_HIGH,
-                GLib.IOCondition.IN | GLib.IOCondition.HUP, self.on_events)
-            return False
+            """Subscribes to the service in a reader thread; key presses arrive
+            on this connection at once. (A thread rather than a GLib watch: a
+            GLib watch cannot take a socket on Windows.)"""
+            threading.Thread(target=self.read_events, daemon=True).start()
 
-        def on_events(self, *_):
-            try:
-                data = self.ev.recv(65536)
-            except BlockingIOError:
-                return True
-            except OSError:
-                data = b""
-            if not data:   # the service restarted: subscribe again
-                self.ev.close()
-                self.ev_watch = 0
-                GLib.timeout_add_seconds(2, self.connect_events)
-                return False
-            self.ev_buf += data
-            *lines, self.ev_buf = self.ev_buf.split(b"\n")
+        def read_events(self):
+            while not self.closed:
+                try:
+                    self.ev = service.ipc_socket()
+                    self.ev.settimeout(None)
+                    self.ev.sendall(b'{"subscribe": true}\n')
+                    for line in self.ev.makefile("rb"):
+                        if line.startswith(b'{"press"'):
+                            GLib.idle_add(self.on_press, json.loads(line)["press"])
+                except (OSError, ValueError):
+                    pass
+                time.sleep(2)   # the service restarted: subscribe again
+
+        def on_press(self, codes):
+            self.got_press = True
             if self.get_visible():
-                for line in lines:
-                    if line.startswith(b'{"press"'):
-                        self.preview.press(json.loads(line)["press"])
-                        self.add_ripple()
-            return True
+                self.preview.press(codes)
+                self.add_ripple()
+            return False
 
         def req(self, cmd=None):
             """Sends a command on the lasting connection and reads the answer."""
@@ -1520,7 +1550,7 @@ def gui(start_hidden=False):
 
         def on_destroy(self, _):
             self.closed = True
-            for sid in (self.poll_id, self.capture_id, self.minis_id, self.ev_watch,
+            for sid in (self.poll_id, self.capture_id, self.minis_id,
                         self.backdrop_id, self.tile_id):
                 if sid:
                     GLib.source_remove(sid)
@@ -1579,6 +1609,8 @@ def gui(start_hidden=False):
                 # opened from the menu while waiting for the service: show it when ready
                 self.show_when_ready = True
                 return
+            # the glass cards sit on a dark background: light text on every theme
+            Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
             prov = Gtk.CssProvider()
             prov.load_from_data(CSS)
             Gtk.StyleContext.add_provider_for_screen(
@@ -1614,15 +1646,70 @@ def gui(start_hidden=False):
             self.waiting = False
             # On a hidden start with run in background turned off, do not start at all
             if self.show_when_ready or st.get("background"):
-                Window(self, st, hidden=not self.show_when_ready)
+                win = Window(self, st, hidden=not self.show_when_ready)
+                if selftest:
+                    GLib.timeout_add(3000, self.selftest_press, win)
             self.release()
             return False
 
+        # --selftest PNG: a check that the packaged app really runs (used by the
+        # Windows build on GitHub): the service answers, a key press reaches
+        # the window (Windows: through the keyboard hook), and the window is
+        # saved as a picture. Results go to PNG + ".txt"; exit code 0 = passed.
+        def selftest_press(self, win):
+            if WINDOWS:   # press and release A (scan code 0x1E), as a keyboard would
+                import ctypes
+                from ctypes import wintypes
+
+                class KEYBDINPUT(ctypes.Structure):
+                    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
+                                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
+                                ("dwExtraInfo", ctypes.c_size_t)]
+
+                class MOUSEINPUT(ctypes.Structure):   # the largest member of the union
+                    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG),
+                                ("mouseData", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+                                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+                class UNION(ctypes.Union):
+                    _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
+
+                class INPUT(ctypes.Structure):
+                    _fields_ = [("type", wintypes.DWORD), ("u", UNION)]
+                keys = (INPUT * 2)(INPUT(1, UNION(ki=KEYBDINPUT(0, 0x1E, 0x8, 0, 0))),
+                                   INPUT(1, UNION(ki=KEYBDINPUT(0, 0x1E, 0x8 | 0x2, 0, 0))))
+                ctypes.windll.user32.SendInput(2, keys, ctypes.sizeof(INPUT))
+            GLib.timeout_add(2000, self.selftest_finish, win)
+            return False
+
+        def selftest_finish(self, win):
+            st = send()
+            alloc = win.get_allocation()
+            img = cairo.ImageSurface(cairo.FORMAT_ARGB32, alloc.width, alloc.height)
+            win.draw(cairo.Context(img))
+            img.write_to_png(selftest)
+            press = win.got_press if WINDOWS else None   # Linux: needs the root gate
+            lines = [f"platform: {sys.platform}", f"service: mode {st['mode']}",
+                     f"keyboards: {st.get('keyboards')}", f"info: {st.get('info')}",
+                     f"window: {alloc.width}x{alloc.height}",
+                     f"key press: {'skipped' if press is None else press}"]
+            with open(selftest + ".txt", "w") as f:
+                f.write("\n".join(lines) + "\n")
+            result[0] = 0 if press is not False else 1
+            self.quit()
+            return False
+
+    result = [0]
     App().run([])
+    return result[0]
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] != "--background":
+    if sys.argv[1:2] == ["--service"]:   # the packaged app starts its service this way
+        service.main()
+    elif sys.argv[1:2] == ["--selftest"]:
+        sys.exit(gui(selftest=os.path.abspath(sys.argv[2])))
+    elif len(sys.argv) > 1 and sys.argv[1] != "--background":
         cli(sys.argv[1:])
     else:
         gui(start_hidden="--background" in sys.argv)

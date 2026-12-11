@@ -4,12 +4,15 @@
 Runs as the user (not root). It makes the effects, 30 frames a second, and
 sends each frame's color to the outputs:
   - the root gate (keyboard_gate.py, /run/keyboard-rgb-gate.sock): writes the
-    color on supported HP Victus laptops and forwards key presses;
+    color on supported HP Victus laptops and forwards key presses (Linux);
   - OpenRGB (its SDK server on 127.0.0.1:6742), for every keyboard OpenRGB
     supports, when OpenRGB is running.
+On Windows there is no gate: key presses come from a low-level keyboard hook
+(WinKeys) and the colors go to OpenRGB.
 The window and the command line send JSON commands to
-$XDG_RUNTIME_DIR/keyboard-rgb.sock; the window starts this service when it is
-not running. Settings are in ~/.config/keyboard-rgb/settings.json.
+$XDG_RUNTIME_DIR/keyboard-rgb.sock (Windows: 127.0.0.1:IPC_PORT); the window
+starts this service when it is not running. Settings are in
+~/.config/keyboard-rgb/settings.json (Windows: %APPDATA%\\keyboard-rgb).
 
 Effects run only while the window is open: the window sends {"hold": true}
 and keeps the connection open. When the window closes (or crashes) the
@@ -28,13 +31,21 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 
+WINDOWS = os.name == "nt"
 GATE_PATH = "/run/keyboard-rgb-gate.sock"
-SOCK_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}",
-                         "keyboard-rgb.sock")
-CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
-                          "keyboard-rgb")
+IPC_PORT = 47321   # Windows: the service listens on 127.0.0.1 here (no Unix sockets)
+if WINDOWS:
+    SOCK_PATH = None
+    CONFIG_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"),
+                              "keyboard-rgb")
+else:
+    SOCK_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}",
+                             "keyboard-rgb.sock")
+    CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME")
+                              or os.path.expanduser("~/.config"), "keyboard-rgb")
 STATE_PATH = os.path.join(CONFIG_DIR, "settings.json")
 FPS = 30
 
@@ -238,6 +249,94 @@ class Gate:
         return codes
 
 
+class WinKeys:
+    """Windows: key presses from a low-level keyboard hook (WH_KEYBOARD_LL,
+    no admin rights needed), in the same form as the gate's (Linux key codes).
+
+    The hook runs in its own thread with a message loop and passes each key
+    code to the service's select loop through a socket pair.
+    """
+
+    # PC scan codes are Linux key codes, except the extended (E0) keys
+    EXTENDED = {0x1C: 96, 0x1D: 97, 0x35: 98, 0x37: 99, 0x38: 100, 0x47: 102, 0x48: 103,
+                0x49: 104, 0x4B: 105, 0x4D: 106, 0x4F: 107, 0x50: 108, 0x51: 109, 0x52: 110,
+                0x53: 111, 0x5B: 125, 0x5C: 126, 0x5D: 127}
+
+    def __init__(self):
+        self.ec = False   # the interface of Gate: there is no EC on Windows
+        self.rx, self.tx = socket.socketpair()
+        self.rx.setblocking(False)
+        self.tx.setblocking(False)
+        threading.Thread(target=self.hook_loop, daemon=True).start()
+
+    @property
+    def files(self):
+        return [self.rx]
+
+    def connect(self):
+        pass
+
+    def set_default(self, rgb):
+        pass
+
+    def write(self, rgb):
+        pass
+
+    def read_presses(self, ready):
+        if self.rx not in ready:
+            return []
+        try:
+            return list(self.rx.recv(4096))
+        except BlockingIOError:
+            return []
+
+    def hook_loop(self):
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        LRESULT = ctypes.c_ssize_t
+
+        class KBDLLHOOKSTRUCT(ctypes.Structure):
+            _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD),
+                        ("flags", wintypes.DWORD), ("time", wintypes.DWORD),
+                        ("dwExtraInfo", ctypes.c_size_t)]
+
+        HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+        user32.SetWindowsHookExW.argtypes = (ctypes.c_int, HOOKPROC, wintypes.HINSTANCE,
+                                             wintypes.DWORD)
+        user32.SetWindowsHookExW.restype = wintypes.HHOOK
+        user32.CallNextHookEx.argtypes = (wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM,
+                                          wintypes.LPARAM)
+        user32.CallNextHookEx.restype = LRESULT
+        user32.MapVirtualKeyW.argtypes = (wintypes.UINT, wintypes.UINT)
+        kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+        down = set()   # keys held down: Windows repeats key-down while a key is held
+
+        def proc(n, wparam, lparam):
+            if n == 0:
+                k = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                scan = k.scanCode or user32.MapVirtualKeyW(k.vkCode, 0)
+                code = self.EXTENDED.get(scan) if k.flags & 1 else (scan if scan <= 88 else 0)
+                if wparam in (0x100, 0x104):      # WM_KEYDOWN, WM_SYSKEYDOWN
+                    if code and code not in down:
+                        down.add(code)
+                        try:
+                            self.tx.send(bytes([code]))
+                        except OSError:
+                            pass
+                elif wparam in (0x101, 0x105):    # WM_KEYUP, WM_SYSKEYUP
+                    down.discard(code)
+            return user32.CallNextHookEx(None, n, wparam, lparam)
+
+        self.proc = HOOKPROC(proc)   # keep a reference: the hook calls it
+        if not user32.SetWindowsHookExW(13, self.proc, kernel32.GetModuleHandleW(None), 0):
+            return   # 13: WH_KEYBOARD_LL
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            pass
+
+
 class OpenRGB:
     """Client of the OpenRGB SDK server: paints every keyboard OpenRGB knows.
 
@@ -408,7 +507,7 @@ class Outputs:
     """
 
     def __init__(self, disabled):
-        self.gate = Gate()
+        self.gate = WinKeys() if WINDOWS else Gate()
         self.openrgb = OpenRGB()
         self.last = None
         self.disabled = set(disabled)
@@ -615,11 +714,17 @@ class Daemon:
         self.screen = [0, 0, 0]   # screen mode: average color the window sends
         self.screen_shown = [0.0, 0.0, 0.0]
 
-        if os.path.exists(SOCK_PATH):
-            os.unlink(SOCK_PATH)
-        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.server.bind(SOCK_PATH)
-        os.chmod(SOCK_PATH, 0o600)
+        if WINDOWS:
+            self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            # no other program may take over the port while the service runs
+            self.server.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            self.server.bind(("127.0.0.1", IPC_PORT))
+        else:
+            if os.path.exists(SOCK_PATH):
+                os.unlink(SOCK_PATH)
+            self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.server.bind(SOCK_PATH)
+            os.chmod(SOCK_PATH, 0o600)
         self.server.listen(8)
         self.server.setblocking(False)
 
@@ -825,7 +930,8 @@ class Daemon:
             a.beat = max(0.0, a.beat - dt * 4)
             base = mix(c1, c2, a.level)
             rgb = mix(scale(base, 0.08 + 0.92 * a.level), [255, 255, 255], a.beat * 0.35)
-            self.info = "Volume " + "▮" * round(a.level * 10)
+            self.info = ("Music mode is not available on Windows yet" if WINDOWS
+                         else "Volume " + "▮" * round(a.level * 10))
 
         elif mode == "fire":
             # Flickering flame: random soft changes between red, orange and yellow
@@ -985,22 +1091,39 @@ class Daemon:
         self.out.write(self.state["default_color"])
         self.audio.stop()
         self.server.close()
-        os.unlink(SOCK_PATH)
+        if SOCK_PATH:
+            os.unlink(SOCK_PATH)
+
+
+def ipc_socket():
+    """A connection to the service: Unix socket on Linux, local TCP on Windows."""
+    if WINDOWS:
+        return socket.create_connection(("127.0.0.1", IPC_PORT), timeout=2)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(2)
+    try:
+        s.connect(SOCK_PATH)
+    except OSError:
+        s.close()
+        raise
+    return s
 
 
 def already_running():
     try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.connect(SOCK_PATH)
-        s.close()
+        ipc_socket().close()
         return True
     except OSError:
         return False
 
 
-if __name__ == "__main__":
-    if os.geteuid() == 0:
+def main():
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
         sys.exit("keyboard_rgbd must not run as root (the root work is in keyboard_gate.py)")
     if already_running():
         sys.exit(0)
     Daemon().run()
+
+
+if __name__ == "__main__":
+    main()
