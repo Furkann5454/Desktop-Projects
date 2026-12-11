@@ -17,6 +17,8 @@ a WebGL solar system scene (`scenes/solar-system/index.html`, single file).
 
 ## Testing
 
+- Run the tests with `python3 -m unittest discover -s tests -t .` (the window and
+  scene tests show a small window for a moment; nothing on the desktop changes).
 - Start the app with `setsid nohup python3 app/live_desktop.py < /dev/null &`.
 - Find running copies with `ps -eo pid,args | grep -E "[l]ive_desktop.py|[w]ebbg.py"`
   and stop them by PID; `pgrep -f` matches the shell's own command line.
