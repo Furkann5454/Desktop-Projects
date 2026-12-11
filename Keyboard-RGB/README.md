@@ -62,7 +62,8 @@ cd Desktop-Projects/Keyboard-RGB
 bash install.sh
 ```
 
-The script asks for your password once. It installs a small systemd service,
+The script asks for your password once. It installs GTK 3 for Python if it is
+missing (apt, dnf or pacman) and a small systemd service,
 the *gate*, that runs as root: it forwards key presses (key codes only, never
 text) for the reactive effects and the preview, and on the HP Victus 16 writes
 the keyboard color. Its socket is open only to your user's group. Everything
@@ -159,5 +160,6 @@ wrong EC address can change fan or battery settings.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The mode icons are Google's Noto Animated Emoji
+Free for noncommercial use; commercial use is not allowed. PolyForm
+Noncommercial 1.0.0, see [LICENSE](LICENSE). The mode icons are Google's Noto Animated Emoji
 under CC BY 4.0, see [icons/LICENSE.md](icons/LICENSE.md).

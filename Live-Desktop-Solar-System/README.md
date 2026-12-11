@@ -1,6 +1,6 @@
 # Live Desktop
 
-Animated wallpapers for Linux (GNOME on X11). Plays videos, GIFs, images or live
+Animated wallpapers for Linux (GNOME on X11). Windows is not supported. Plays videos, GIFs, images or live
 scenes behind your windows, with a different wallpaper on each screen if you like,
 and can match the quick settings panel colours to the wallpaper.
 
@@ -119,5 +119,6 @@ your desktop changes: the window test uses its own settings folders.
 
 ## License
 
-Code: MIT (`LICENSE`). The textures, star catalogue, library and example
+Code: free for noncommercial use; commercial use is not allowed (PolyForm
+Noncommercial 1.0.0, `LICENSE`). The textures, star catalogue, library and example
 wallpapers have their own licenses: `THIRD_PARTY.md`.

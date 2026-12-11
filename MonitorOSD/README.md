@@ -65,7 +65,13 @@ switching workspaces; the script frees them and saves the old binding in
 
 **Windows (experimental)**
 
-Double-click `windows\install.bat`, or run it from a terminal. It installs pystray and
+The easiest way: download `MonitorOSD-windows.zip` from this repository's
+Releases (a `monitorosd-v…` release), unpack it into a folder of your own (for
+example Documents) and open `MonitorOSD\MonitorOSD.exe`. No Python is needed;
+the settings and the log are kept in that folder.
+
+From the source code instead: double-click `windows\install.bat`, or run it from
+a terminal. It needs Python 3 from python.org, installs pystray and
 Pillow with pip and adds MonitorOSD to the Start menu.
 `windows\install.bat --autostart` also starts it at login;
 `windows\install.bat --uninstall` removes the shortcuts.
@@ -109,9 +115,12 @@ listed in `models.py`.
   hardware (checked with simulated monitors only), the learning tool on Linux,
   switching the screen layout for real (the layouts were only checked with
   GNOME's verify-only mode), switching inputs.
-- **Windows is not tested in this version.** The Windows modules come from a
-  version that ran on Windows; the shared code changed since (capabilities, models)
-  and `windows/install.bat` is new.
+- **Windows is not tested on a real PC in this version.** The Windows modules
+  come from a version that ran on Windows; the shared code changed since
+  (capabilities, models). On every change an automatic test on Windows
+  (GitHub Actions, `.github/workflows/monitorosd-windows.yml`, no DDC/CI
+  monitor there) runs the tests and checks that the app and the packaged exe
+  start and keep running.
 
 ## Tests
 
@@ -133,4 +142,5 @@ folder paths with your user name, so look it over before you share it.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+Free for noncommercial use; commercial use is not allowed. PolyForm
+Noncommercial 1.0.0, see [LICENSE](LICENSE).

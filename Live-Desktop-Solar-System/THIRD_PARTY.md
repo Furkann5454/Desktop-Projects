@@ -1,6 +1,7 @@
 # Third-party content
 
-The code in this repository is MIT licensed (`LICENSE`). The following belong to
+The code in this repository is under the PolyForm Noncommercial License 1.0.0
+(`LICENSE`). The following belong to
 others and are shared under their own licenses:
 
 - `scenes/solar-system/lib/`, `scenes/solar-system/textures/`: the Astronomy Engine
