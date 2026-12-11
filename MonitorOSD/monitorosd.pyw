@@ -1,7 +1,8 @@
-"""MonitorOSD: G27Q20'nin OSD ayarlarını DDC/CI ile masaüstünden yönetir (tray + menülü panel).
+"""MonitorOSD: controls the monitor's OSD settings from the desktop over DDC/CI (tray + panel with pages).
 
-Çalıştırma: pythonw monitorosd.pyw   (hata ayıklarken: python monitorosd.pyw)
-Linux (Ubuntu/GNOME): linux/install.sh kurar; aynı dosyalar, Windows'a özgü modüllerin yerine *_linux.py.
+Run: pythonw monitorosd.pyw   (for debugging: python monitorosd.pyw)
+Linux (Ubuntu/GNOME): installed by linux/install.sh; same files, with *_linux.py in place of the
+Windows-only modules.
 """
 
 import ctypes
@@ -17,9 +18,11 @@ from tkinter import messagebox
 
 import config
 import controls
+import i18n
 import models
 import ui
 from controller import Controller
+from i18n import t
 
 WINDOWS = sys.platform == "win32"
 if WINDOWS:
@@ -50,20 +53,20 @@ if WINDOWS:
     kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
 
 MUTEX_NAME = "MonitorOSD.SingleInstance"
-SHOW_EVENT_NAME = "MonitorOSD.ShowPanel"     # ikinci kopya, çalışan kopyaya "paneli göster" der
-TICK_MS = 4000                               # panel açıkken değerlerin yeniden okunma aralığı
+SHOW_EVENT_NAME = "MonitorOSD.ShowPanel"     # a second copy tells the running one "show the panel"
+TICK_MS = 4000                               # how often values are read again while the panel is open
 
 
 def _tray_image():
-    """Tray ikonu: kehribar bir monitör (ekran çerçevesi + ayak)."""
+    """Tray icon: an amber monitor (screen frame + stand)."""
     from PIL import Image, ImageDraw
 
     amber = (255, 165, 59, 255)
     image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    draw.rectangle([3, 8, 60, 44], outline=amber, width=7)     # ekran
-    draw.rectangle([28, 44, 35, 51], fill=amber)               # boyun
-    draw.rectangle([17, 51, 46, 57], fill=amber)               # ayak
+    draw.rectangle([3, 8, 60, 44], outline=amber, width=7)     # screen
+    draw.rectangle([28, 44, 35, 51], fill=amber)               # neck
+    draw.rectangle([17, 51, 46, 57], fill=amber)               # foot
     return image
 
 
@@ -72,31 +75,32 @@ class App:
         self._pystray = pystray
         self.root = tk.Tk()
         self.root.withdraw()
-        self.root.report_callback_exception = lambda *exc: log.error("arayüz hatası", exc_info=exc)
+        self.root.report_callback_exception = lambda *exc: log.error("interface error", exc_info=exc)
         self.scale = self.root.winfo_fpixels("1i") / 96.0
         self.fonts = ui.make_fonts(self.root)
-        self.events = queue.Queue()      # diğer iş parçacıklarından arayüze gelen olaylar
+        self.events = queue.Queue()      # events from other threads to the interface
 
         self.connected = False
         self.name = ""
-        self.description = ""          # monitörün EDID'deki model adı (ör. "G27Q20")
-        self.values = {}                 # {feature: mevcut değer}
+        self.description = ""          # the monitor's model name in its EDID (e.g. "G27Q20")
+        self.values = {}                 # {feature: current value}
         self.error = None
         self.profile_index = -1
         self._edited_at = 0.0
         self._sync_timer = None
-        self.device = None               # \\.\DISPLAYn (HDR'de SDR parlaklığı bu ekrana yazılır)
-        self.sdr_level = None            # HDR açıkken Windows'un SDR içerik parlaklığı (0-100)
-        # Giriş koruması: {"previous", "target", "timer", "reverting", "tries"} | None
+        self.device = None               # \\.\DISPLAYn (in HDR, SDR brightness is written to this screen)
+        self.sdr_level = None            # Windows' SDR content brightness while HDR is on (0-100)
+        # Input guard: {"previous", "target", "timer", "reverting", "tries"} | None
         self._guard = None
-        self._audio_checked = 0.0        # varsayılan ses çıkışının en son ne zaman sorulduğu
-        # Panelde gösterilen ekran: "monitor" (DDC/CI) | "laptop" (dizüstünün kendi ekranı, WMI + Windows)
+        self._audio_checked = 0.0        # when the default audio output was last asked for
+        # Screen shown in the panel: "monitor" (DDC/CI) | "laptop" (the laptop's own screen, through the OS)
         self.screen = "monitor"
-        self._rates = None               # panel kurulurken kullanılan yenileme hızları (değişince yeniden kurulur)
+        self._rates = None               # refresh rates the panel was built with (rebuilt when they change)
         self._unavailable_rates = []
         self._rates_checked = 0.0
-        self._timeout = sysinfo.screen_timeout()     # ekranı kapatma süresi (sn), güç planından
+        self._timeout = sysinfo.screen_timeout()     # screen-off delay (s), from the power settings
 
+        self.restart = False             # quit and start again (language change)
         self.hotkeys = None
         self.panel = None
         self.toast = ui.Toast(self.root, self.fonts, self.scale)
@@ -106,17 +110,17 @@ class App:
         self.tray = pystray.Icon("MonitorOSD", _tray_image(), "MonitorOSD", self._menu())
 
     def run(self, show_event=None, show_panel=True):
-        self.controller.start()          # açılışta mevcut değerleri okur
-        self.laptop.start()              # dizüstü ekranı var mı (WMI), parlaklığı ne
+        self.controller.start()          # reads the current values at start
+        self.laptop.start()              # is there a laptop screen, and its brightness
         if WINDOWS:
             self.tray.run_detached()
         else:
-            # GTK/AppIndicator kendi olay döngüsünü ister; Tk ana iş parçacığında kaldığı için ayrı iş parçacığında.
+            # GTK/AppIndicator wants its own event loop; Tk keeps the main thread, so it runs on another thread.
             threading.Thread(target=self.tray.run, name="tray", daemon=True).start()
         if show_event is not None:
             watch = self._watch if WINDOWS else self._listen
             threading.Thread(target=watch, args=(show_event,), name="show-watch", daemon=True).start()
-        if show_panel:                   # başlatıldığı belli olsun; --hidden ile kapatılır
+        if show_panel:                   # show that it started; --hidden turns this off
             self.root.after(400, lambda: self.events.put(("show",)))
         self.root.after(40, self._pump)
         self.root.after(TICK_MS, self._tick)
@@ -127,7 +131,7 @@ class App:
             self.events.put(("show",))
 
     def _listen(self, server):
-        """Linux: ikinci kopyanın "show" ve GNOME kısayollarının (linux/osdctl.py) "hotkey <ad>" mesajları."""
+        """Linux: "show" from a second copy and "hotkey <name>" from the GNOME shortcuts (linux/osdctl.py)."""
         while True:
             try:
                 client, _ = server.accept()
@@ -146,7 +150,7 @@ class App:
                 elif len(words) == 2 and words[0] == "hotkey" and words[1] in config.DEFAULTS["hotkeys"]:
                     self.events.put(("hotkey", words[1]))
 
-    # ---- kurulum -----------------------------------------------------------------
+    # ---- setup -------------------------------------------------------------------
     def _load_config(self):
         self.cfg, problem = config.load()
         if self.hotkeys:
@@ -157,47 +161,47 @@ class App:
         self.hotkeys.ready.wait(2)
 
         notes = [problem] if problem else []
-        if getattr(self.hotkeys, "note", None):           # Linux: GNOME'a kayıt sırasındaki sorun
-            notes.append("Kısayol: " + self.hotkeys.note)
+        if getattr(self.hotkeys, "note", None):           # Linux: problem while registering with GNOME
+            notes.append(t("Hotkey: ") + self.hotkeys.note)
         elif self.hotkeys.failed:
-            notes.append("Kısayol kaydedilemedi (başka bir program kullanıyor olabilir): "
+            notes.append(t("Hotkey could not be registered (another program may be using it): ")
                          + ", ".join(hotkeys.pretty(c) for c in self.hotkeys.failed))
         for note in notes:
             log.warning(note)
 
         hints = []
         if keys.get("brightness_up") and keys.get("brightness_down"):
-            hints.append("%s / %s  parlaklık" % (hotkeys.pretty(keys["brightness_up"]),
+            hints.append(t("%s / %s  brightness") % (hotkeys.pretty(keys["brightness_up"]),
                                                 hotkeys.pretty(keys["brightness_down"])))
         if keys.get("next_profile"):
-            hints.append("%s  sonraki profil" % hotkeys.pretty(keys["next_profile"]))
+            hints.append(t("%s  next profile") % hotkeys.pretty(keys["next_profile"]))
         if keys.get("keep_input"):
-            hints.append("%s  yeni girişi koru" % hotkeys.pretty(keys["keep_input"]))
+            hints.append(t("%s  keep new input") % hotkeys.pretty(keys["keep_input"]))
 
-        self._hint = "Kısayollar\n" + "\n".join(hints) if hints else ""
+        self._hint = t("Hotkeys") + "\n" + "\n".join(hints) if hints else ""
         self._warning = " ".join(notes) or None
         self._build_panel()
 
-    # ---- ekranlar ----------------------------------------------------------------
+    # ---- screens -----------------------------------------------------------------
     def _screen_device(self):
-        """Panelde seçili ekranın \\\\.\\DISPLAYn adı (dizüstü ekranı kapalıysa None)."""
+        """Device name of the screen selected in the panel (None if the laptop screen is off)."""
         if self.screen == "laptop":
             return sysinfo.device_of(self.laptop.model)
         return self.device if self.connected else None
 
     def _screens(self):
-        # Masadaki sırayla: solda dizüstü, sağda monitör.
-        items = [("laptop", "Dizüstü")] if self.laptop.present else []
-        return items + [("monitor", self.cfg["display_name"] or self.name or "Monitör")]
+        # In desk order: laptop on the left, monitor on the right.
+        items = [("laptop", t("Laptop"))] if self.laptop.present else []
+        return items + [("monitor", self.cfg["display_name"] or self.name or t("Monitor"))]
 
     def _build_panel(self):
-        """Paneli seçili ekrana göre (yeniden) kurar; konumu ve görünürlüğü korunur."""
+        """(Re)builds the panel for the selected screen; position and visibility are kept."""
         if self.screen == "laptop" and not self.laptop.present:
             self.screen = "monitor"
         device = self._screen_device()
         self._rates = sysinfo.refresh_rates(device) if device else []
         self._resolutions = sysinfo.resolutions(device) if device and self.screen == "laptop" else []
-        # Monitörün desteklediği ama Windows'un bu bağlantıda sunmadığı hızlar (panelde sönük durur)
+        # Rates the monitor supports but the OS does not offer on this connection (shown dimmed)
         extra = models.monitor(self.name).get("extra_rates", ()) if self.screen == "monitor" and device else ()
         self._unavailable_rates = [r for r in extra if r not in self._rates]
         self._rates_checked = time.monotonic()
@@ -205,15 +209,15 @@ class App:
         laptop_screen = self.screen == "laptop"
         old, visible, position = self.panel, False, None
         if old:
-            # X11'de deiconify'dan sonra pencere yöneticisi eşleyene kadar winfo_viewable() 0 döner;
-            # açılışta dizüstü/monitör bulununca panel yeniden kurulursa gösterilmesi kaybolmasın.
+            # On X11, winfo_viewable() is 0 after deiconify until the window manager maps the window;
+            # if the panel is rebuilt when the laptop/monitor is found at start, it must stay shown.
             visible = bool(old.winfo_viewable()) or old.state() == "normal"
             position = old._position or (old.winfo_x(), old.winfo_y()) if visible else old._position
         if laptop_screen:
             pages = controls.laptop_pages(self._resolutions)
         else:
             pages = controls.pages(self.cfg)
-            if self.laptop.present:      # ekran düzeni (görselli) monitör tarafında da ilk sayfada
+            if self.laptop.present:      # screen layout (with pictures) on the monitor's first page too
                 pages[0] = pages[0]._replace(controls=pages[0].controls + [controls.PROJECTION])
         self.panel = ui.Panel(self.root, self.cfg, pages,
                               self.fonts, self.scale, self, hint=self._hint, warning=self._warning,
@@ -221,7 +225,7 @@ class App:
                               monitors=self._screens(), current=self.screen,
                               refresh=controls.refresh_control(self._rates, self._unavailable_rates),
                               unavailable_rates=self._unavailable_rates, profiles=not laptop_screen,
-                              title="Dizüstü ekranı" if laptop_screen else None,
+                              title=t("Laptop screen") if laptop_screen else None,
                               hdr_control=controls.HDR_SWITCH if WINDOWS or hdr.available() else None,
                               info=models.PANELS.get(self.laptop.model, self.laptop.model)
                               if laptop_screen else None)
@@ -236,10 +240,10 @@ class App:
                 self.panel.show()
 
     def switch_monitor(self, key):
-        """Başlıktaki ekran seçiciden çağrılır."""
+        """Called from the screen switcher in the title bar."""
         if key != self.screen:
             self.screen = key
-            log.info("panelde gösterilen ekran: %s", key)
+            log.info("screen shown in the panel: %s", key)
             self._build_panel()
             if key == "laptop":
                 self.laptop.refresh()
@@ -247,7 +251,7 @@ class App:
                 self.controller.refresh()
 
     def _on_laptop(self, state):
-        self._render()                   # dizüstü ilk kez bulunduysa _render seçiciyi kurar
+        self._render()                   # if the laptop was just found, _render builds the switcher
 
     def _menu(self):
         Item, Menu = self._pystray.MenuItem, self._pystray.Menu
@@ -255,23 +259,28 @@ class App:
         def post(*event):
             return lambda icon, item: self.events.put(event)
 
-        items = [Item("Paneli aç / kapat", post("toggle"), default=True)]
+        def language(code):
+            return Item(t("Automatic") if code == "auto" else i18n.NAMES[code], post("language", code),
+                        checked=lambda item: self.cfg.get("language", "auto") == code, radio=True)
+
+        items = [Item(t("Show / hide panel"), post("toggle"), default=True)]
         if self.cfg["profiles"]:
-            items.append(Item("Profiller", Menu(*[
+            items.append(Item(t("Profiles"), Menu(*[
                 Item(p["name"], post("profile", i)) for i, p in enumerate(self.cfg["profiles"])
             ])))
         items.append(Menu.SEPARATOR)
-        if controls.osd_menu():          # öğrenme aracı sadece menüsü bilinen modellerde (models.py)
-            items.append(Item("Monitör ayarlarını öğren…", post("learn")))
+        if controls.osd_menu():          # the learning tool only for models with a known menu (models.py)
+            items.append(Item(t("Learn monitor settings…"), post("learn")))
         items += [
-            Item("Ayar dosyasını aç (config.json)", post("open_config")),
-            Item("Ayarları yeniden yükle", post("reload")),
+            Item(t("Language"), Menu(*[language(code) for code in ("auto", "en", "tr")])),
+            Item(t("Open settings file (config.json)"), post("open_config")),
+            Item(t("Reload settings"), post("reload")),
             Menu.SEPARATOR,
-            Item("Çıkış", post("quit")),
+            Item(t("Quit"), post("quit")),
         ]
         return Menu(*items)
 
-    # ---- olay döngüsü -----------------------------------------------------------
+    # ---- event loop --------------------------------------------------------------
     def _pump(self):
         self.root.after(40, self._pump)
         while True:
@@ -285,13 +294,13 @@ class App:
         return self.connected and self.values.get("hdr") == 1
 
     def _sdr_brightness(self):
-        """HDR açıkken parlaklık kaydırıcısı monitörün değil, işletim sisteminin SDR içerik parlaklığı mı?
-        Windows'ta evet. Linux'ta bu ayar yok: sadece HDR'de arka ışığı kilitlenen modellerde parlaklık
-        ayarlanamaz (models.py), diğerlerinde monitörün parlaklığı yazılır."""
+        """While HDR is on, is the brightness slider the OS's SDR content brightness instead of the monitor's?
+        Yes on Windows. Linux has no such setting: only on models that lock their backlight in HDR can
+        brightness not be set (models.py); on the others the monitor's brightness is written."""
         return self._hdr() and (WINDOWS or bool(models.monitor(self.name).get("hdr_locks_brightness")))
 
     def _view(self):
-        """Panelde gösterilen değerler: HDR açıkken parlaklık = Windows'un SDR içerik parlaklığı."""
+        """Values shown in the panel: while HDR is on, brightness = Windows' SDR content brightness."""
         values = dict(self.values)
         if self._hdr() and self.sdr_level is not None:
             values["brightness"] = self.sdr_level
@@ -299,7 +308,7 @@ class App:
 
     def _render(self):
         now = time.monotonic()
-        # Seçicideki ekranlar ya da yenileme hızı seçenekleri değiştiyse panel yeniden kurulur.
+        # The panel is rebuilt if the screens in the switcher or the refresh rate options changed.
         if self._screens() != self._built_screens:
             self._build_panel()
             return
@@ -328,17 +337,17 @@ class App:
                 values["refresh"] = mode[2]
                 values["resolution"] = "%dx%d" % (max(mode[:2]), min(mode[:2]))
                 values["orientation"] = sysinfo.orientation(device)
-                values["laptop_reset"] = 0           # düğme etkin olsun (okunan değer hiç eşleşmez)
+                values["laptop_reset"] = 0           # keep the button enabled (the value read never matches)
                 target = hdr.find(device)
                 if target and hdr.acm_supported(target):
                     values["acm"] = 1 if hdr.acm_on(target) else 0
-            self._hdr_state(device, values, off_hint="Ekran kapalı")
-            self.panel.render(True, "", values, None, status="Açık" if device else "Ekran kapalı")
+            self._hdr_state(device, values, off_hint=t("Screen off"))
+            self.panel.render(True, "", values, None, status=t("On") if device else t("Screen off"))
             if mode:
                 self.panel.set_mode(mode)
-            else:                        # kapalıyken panelin kendi (doğal) modu sönük gösterilir
-                self.panel.set_mode(sysinfo.native_mode(self.laptop.model), note="ekran kapalı",
-                                    off_text="Ekran kapalı")
+            else:                        # while off, the panel's own (native) mode is shown dimmed
+                self.panel.set_mode(sysinfo.native_mode(self.laptop.model), note=t("screen off"),
+                                    off_text=t("Screen off"))
             self.panel.set_audio(False)
             return
         values = self._view()
@@ -353,14 +362,14 @@ class App:
         self._hdr_state(self.device if self.connected else None, values, off_hint="")
         self.panel.render(self.connected, self.name, values, self.error)
         self.panel.set_mode(mode)
-        if now - self._audio_checked > 2:            # Core Audio sorgusu: sürüklerken her karede değil
+        if now - self._audio_checked > 2:            # audio query: not on every frame while dragging
             self._audio_checked = now
             output = (sysinfo.default_audio_output() or "").lower()
             names = [n.lower() for n in (self.cfg["display_name"], self.name, self.description) if n]
             self.panel.set_audio(any(n in output for n in names))
 
     def _hdr_state(self, device, values, off_hint):
-        """values["hdr"] = 1/0 (Windows'tan canlı); desteklenmiyorsa anahtar eklenmez ve açıklama yazılır."""
+        """values["hdr"] = 1/0 (live from the OS); if unsupported the key is left out and a hint is shown."""
         target = hdr.find(device) if device else None
         if target is None:
             hint = off_hint
@@ -368,12 +377,12 @@ class App:
             values["hdr"] = 1 if hdr.is_on(target) else 0
             hint = ""
         else:
-            hint = "Tam HDR desteklenmiyor"
+            hint = t("Full HDR not supported")
         self.panel.set_hdr_hint(hint)
 
     def _tick(self):
-        """Panel açıkken değerleri birkaç saniyede bir yeniden okur (joystick, Fn tuşları, Windows Ayarları
-        ile yapılan değişiklikler de panele yansısın)."""
+        """While the panel is open, reads the values again every few seconds (so changes made with the
+        joystick, Fn keys or the OS settings show in the panel too)."""
         self.root.after(TICK_MS, self._tick)
         if not self.panel.winfo_viewable() or time.monotonic() - self._edited_at < 2:
             return
@@ -397,11 +406,12 @@ class App:
         if target and hdr.set_sdr(target, value):
             self.sdr_level = value
         else:
-            log.warning("SDR içerik parlaklığı yazılamadı (ekran=%s)", self.device)
+            log.warning("SDR content brightness could not be written (screen=%s)", self.device)
             self._read_sdr()
             if not getattr(hdr, "SDR_CONTROL", True):
-                self.panel.notice("HDR açıkken monitör parlaklığı kilitli ve Linux'ta SDR içerik parlaklığı "
-                                  "ayarlanamıyor. Parlaklık için GNOME Ayarlar › Ekranlar'dan HDR'yi kapat.")
+                self.panel.notice(t("While HDR is on the monitor's brightness is locked, and Linux cannot set "
+                                    "SDR content brightness. To change brightness, turn HDR off in GNOME "
+                                    "Settings › Displays."))
         self._edited_at = time.monotonic()
         self._render()
 
@@ -411,31 +421,31 @@ class App:
         if self.connected:
             self.description = state.get("description") or ""
             if controls.set_monitor(self.name, state.get("caps")):
-                # Monitörün ayarları ve seçenekleri belli oldu: menüler ona göre yeniden kurulur.
-                log.info("monitör yetenekleri: %s", "okundu" if state.get("caps") else "yok (bütün ayarlar denenir)")
+                # The monitor's settings and options are known now: the pages are rebuilt for them.
+                log.info("monitor capabilities: %s", "read" if state.get("caps") else "none (all settings are tried)")
                 self._build_panel()
                 self.tray.menu = self._menu()
                 self.tray.update_menu()
         fresh = {feature: pair[0] for feature, pair in state["values"].items()}
         recent = time.monotonic() - self._edited_at < 0.6
         if self.connected and recent:
-            # Az önce elle değiştirilen değerleri, yolda olan eski bir okuma ezmesin.
+            # A stale read on its way must not overwrite values just changed by hand.
             fresh.update(self.values)
         self.values = fresh
         guard = self._guard
         if guard and guard["reverting"] and self.connected and self.values.get("input") == guard["previous"]:
-            self._end_guard()            # eski girişe dönüldü, monitör yine cevap veriyor
+            self._end_guard()            # back on the old input, the monitor answers again
         if self._hdr() and not recent:
-            self._read_sdr()             # Windows Ayarlar'dan değiştirilmiş olabilir
+            self._read_sdr()             # may have been changed in the OS settings
         self._render()
 
     def _on_toggle(self):
         if self.panel.toggle():
             self._audio_checked = 0.0
-            self.controller.refresh()    # joystick ile yapılmış değişiklikleri yakala
+            self.controller.refresh()    # pick up changes made with the joystick
 
     def _on_show(self):
-        self._audio_checked = 0.0        # kulaklık/çıkış değişmiş olabilir: açılışta hemen sor
+        self._audio_checked = 0.0        # headphones/output may have changed: ask right away
         self.panel.show()
         self.controller.refresh()
 
@@ -446,8 +456,8 @@ class App:
         subprocess.Popen(["notepad.exe" if WINDOWS else "xdg-open", config.path()])
 
     def _on_learn(self):
-        """Öğrenme aracını ayrı süreçte açar; kapanınca bulunan ayarlar panele eklenir."""
-        process = subprocess.Popen([sys.executable, os.path.join(config.app_dir(), "ogren.py")])
+        """Opens the learning tool in its own process; when it closes, the settings found are added to the panel."""
+        process = subprocess.Popen([sys.executable, os.path.join(config.app_dir(), "learn.py")])
 
         def wait():
             process.wait()
@@ -461,6 +471,17 @@ class App:
         self.tray.menu = self._menu()
         self.tray.update_menu()
 
+    def _on_language(self, code):
+        """Saves the language and restarts the app (texts are set when the modules load)."""
+        if code == self.cfg.get("language", "auto"):
+            return
+        if not config.save_language(code):
+            log.warning("language could not be saved: %s", code)
+            return
+        log.info("language: %s, restarting", code)
+        self.restart = True
+        self._on_quit()
+
     def _on_quit(self):
         self.hotkeys.stop()
         self.controller.stop()
@@ -469,18 +490,18 @@ class App:
         self.root.destroy()
 
     def _on_hotkey(self, name):
-        log.info("kısayol: %s (bağlı=%s, hdr=%s, sdr=%s)", name, self.connected,
+        log.info("hotkey: %s (connected=%s, hdr=%s, sdr=%s)", name, self.connected,
                  self.values.get("hdr"), self.sdr_level)
         if name == "keep_input":
-            # Yeni girişte görüntü var: geri dönüşü iptal et. (Ekran o an başka cihazı gösterir,
-            # bu yüzden monitörün cevap verip vermediğine bakılmaz.)
+            # There is a picture on the new input: cancel switching back. (The screen shows another device
+            # at that moment, so whether the monitor answers does not matter.)
             if self._guard and not self._guard["reverting"]:
-                log.info("giriş korundu: %s", self._guard["target"])
+                log.info("input kept: %s", self._guard["target"])
                 self._end_guard()
             return
         if not self.connected or "brightness" not in self.values:
-            self.controller.refresh()    # yeniden bağlanmayı dene
-            self.toast.show_text("MONİTÖR", "Cevap vermiyor")
+            self.controller.refresh()    # try to reconnect
+            self.toast.show_text(t("MONITOR"), t("Not answering"))
             return
         if name == "next_profile":
             profiles = self.cfg["profiles"]
@@ -490,18 +511,18 @@ class App:
                            self.profile_index)
             index = (current + 1) % len(profiles)
             self.apply_profile(index)
-            self.toast.show_text("PROFİL", profiles[index]["name"])
+            self.toast.show_text(t("PROFILE"), profiles[index]["name"])
         elif self._sdr_brightness() and not getattr(hdr, "SDR_CONTROL", True):
-            self.toast.show_text("PARLAKLIK", "HDR açıkken ayarlanamıyor")
+            self.toast.show_text(t("BRIGHTNESS"), t("Cannot be set while HDR is on"))
         else:
             step = self.cfg["brightness_step"] * (1 if name == "brightness_up" else -1)
             value = max(0, min(100, self._view()["brightness"] + step))
             self.set_feature("brightness", value, screen="monitor")
-            self.toast.show_level("PARLAKLIK · HDR" if self._hdr() else "PARLAKLIK", value)
+            self.toast.show_level(t("BRIGHTNESS") + " · HDR" if self._hdr() else t("BRIGHTNESS"), value)
 
-    # ---- panelin çağırdığı eylemler ----------------------------------------------
+    # ---- actions called by the panel ---------------------------------------------
     def set_feature(self, feature, value, screen=None):
-        """screen: verilmezse paneldeki ekran. Kısayollar ve profiller her zaman monitörü değiştirir."""
+        """screen: the panel's screen if not given. Hotkeys and profiles always change the monitor."""
         if (screen or self.screen) == "laptop":
             if feature == "brightness":
                 self.laptop.brightness = max(0, min(100, int(value)))
@@ -509,16 +530,16 @@ class App:
                 self._render()
             return
         if feature == "brightness" and self._sdr_brightness():
-            # Monitör HDR'de arka ışığını kilitliyor; parlaklık Windows'un SDR içerik parlaklığıdır (hdr.py).
+            # The monitor locks its backlight in HDR; brightness is Windows' SDR content brightness (hdr.py).
             self._set_sdr(value)
             return
         self.set_choice(feature, value, value)
 
-    # ---- giriş koruması ---------------------------------------------------------
-    # DDC/CI, bir girişte görüntü olup olmadığını geçmeden önce söylemiyor. Bu yüzden geçişten sonra
-    # sayaç başlar: yeni girişte görüntü varsa kullanıcı kısayolla korur; korumazsa giriş boş sayılır,
-    # eski girişe dönülür ve hata gösterilir. Dönüş için monitör birkaç kez yeniden denenir
-    # (DisplayPort'tan çıkınca Windows ekranı kısa süre kaybedebilir).
+    # ---- input guard -------------------------------------------------------------
+    # DDC/CI does not say whether an input has a picture before switching. So a timer starts after the
+    # switch: if the new input has a picture the user keeps it with the hotkey; otherwise the input counts
+    # as empty, the screen switches back and an error is shown. Switching back is retried a few times
+    # (leaving DisplayPort, the OS may lose the screen for a moment).
     def _input_name(self, value):
         inputs = self.cfg["inputs"] or controls.caps_inputs()
         return next((i["name"] for i in inputs if i["value"] == value), str(value))
@@ -526,7 +547,7 @@ class App:
     def _start_guard(self, previous, target):
         self._end_guard()
         seconds = config.INPUT_GUARD_SECONDS
-        log.info("giriş değişiyor: %s -> %s (%d sn içinde korunmazsa geri dönülecek)",
+        log.info("input switching: %s -> %s (switching back unless kept within %d s)",
                  self._input_name(previous), self._input_name(target), seconds)
         self._guard = {"previous": previous, "target": target, "reverting": False, "tries": 0,
                        "timer": self.root.after(seconds * 1000, self._revert_input)}
@@ -543,12 +564,12 @@ class App:
         if not guard["reverting"]:
             guard["reverting"] = True
             target, previous = self._input_name(guard["target"]), self._input_name(guard["previous"])
-            log.warning("giriş korunmadı, boş sayıldı: %s -> %s girişine dönülüyor", target, previous)
-            self.panel.notice("%s girişinde görüntü yok (%d sn içinde korunmadı); %s girişine geri dönüldü."
+            log.warning("input not kept, counted as empty: %s -> switching back to %s", target, previous)
+            self.panel.notice(t("No picture on %s (not kept within %d s); switched back to %s.")
                               % (target, config.INPUT_GUARD_SECONDS, previous))
-            self.toast.show_text("GİRİŞ", "%s boş · %s girişine dönüldü" % (target, previous))
+            self.toast.show_text(t("INPUT"), t("%s empty · back to %s") % (target, previous))
         if guard["tries"] >= 6:
-            log.error("eski girişe dönülemedi (%s); monitörün joystick'i ile seçilmeli",
+            log.error("could not switch back to the old input (%s); pick it with the monitor's joystick",
                       self._input_name(guard["previous"]))
             self._guard = None
             return
@@ -558,24 +579,24 @@ class App:
         self.controller.set("input", guard["previous"])
         self.controller.refresh()
         self._render()
-        guard["timer"] = self.root.after(2000, self._revert_input)    # cevap gelene kadar tekrar dene
+        guard["timer"] = self.root.after(2000, self._revert_input)    # try again until it answers
 
     def set_choice(self, feature, write, read):
-        """write: monitöre gönderilecek değer; read: monitörün o durumda geri bildirdiği değer."""
+        """write: the value sent to the monitor; read: the value the monitor reports back in that state."""
         if feature in controls.WINDOWS_KEYS:
             self._set_windows(feature, write)
             return
         if feature == "input":
             previous = self.values.get("input")
             if self._guard and write == self._guard["previous"]:
-                self._end_guard()                      # elle eski girişe dönüldü
+                self._end_guard()                      # switched back to the old input by hand
             elif self.connected and previous is not None and read != previous:
                 self._start_guard(previous, read)
         self.values[feature] = read
         self._edited_at = time.monotonic()
         self.controller.set(feature, write)
         self._render()
-        # Değişiklik durulunca monitörden gerçek durumu geri oku (bazı ayarlar başkalarını da değiştirir).
+        # Once changes settle, read the real state back from the monitor (some settings change others).
         if self._sync_timer:
             self.root.after_cancel(self._sync_timer)
         self._sync_timer = self.root.after(1200, self._sync)
@@ -585,80 +606,80 @@ class App:
         self.controller.refresh()
 
     def _set_windows(self, feature, value):
-        """Windows tarafındaki ayarlar: yenileme hızı (seçili ekranın), ekran düzeni (Win+P)."""
+        """OS-side settings: refresh rate (of the selected screen), screen layout (Win+P), and so on."""
         if feature == "refresh":
             device = self._screen_device()
             if device and sysinfo.set_refresh(device, value):
-                log.info("yenileme hızı: %s -> %d Hz", device, value)
+                log.info("refresh rate: %s -> %d Hz", device, value)
             elif value in self._unavailable_rates:
-                log.info("yenileme hızı %s Hz bu bağlantıda sunulmuyor", value)
+                log.info("refresh rate %s Hz not offered on this connection", value)
                 known = models.monitor(self.name)
                 details = [known.get("rate_note"), known.get("rate_notes", {}).get(value)]
-                self.panel.notice("%d Hz şu anki bağlantıda %s tarafından sunulmuyor (%s)."
+                self.panel.notice(t("%d Hz is not offered by %s on the current connection (%s).")
                                   % (value, OS_NAME, "; ".join(d for d in details if d)))
             else:
-                log.warning("yenileme hızı değiştirilemedi: %s -> %s Hz", device, value)
-                self.panel.notice("%s Hz bu ekranda şu an seçilemedi." % value)
+                log.warning("refresh rate could not be changed: %s -> %s Hz", device, value)
+                self.panel.notice(t("%s Hz could not be selected on this screen right now.") % value)
         elif feature == "hdr":
             device = self._screen_device()
             target = hdr.find(device) if device else None
             if target and hdr.set_on(target, value == 1):
-                log.info("HDR %s: %s", "açıldı" if value == 1 else "kapandı", device)
+                log.info("HDR %s: %s", "on" if value == 1 else "off", device)
                 if self.screen == "monitor":
                     self.values["hdr"] = value
                     self._read_sdr()
             else:
-                log.warning("HDR değiştirilemedi: %s", device)
-                self.panel.notice("HDR değiştirilemedi.")
+                log.warning("HDR could not be changed: %s", device)
+                self.panel.notice(t("HDR could not be changed."))
             self._edited_at = time.monotonic()
-            self.root.after(1500, self._render)           # Windows birkaç yüz ms içinde uygular
+            self.root.after(1500, self._render)           # the OS applies it within a few hundred ms
         elif feature in ("resolution", "orientation", "laptop_reset", "acm"):
             device = self._screen_device()
             if not device:
-                self.panel.notice("Dizüstü ekranı kapalı. Önce Hızlı › Ekran düzeni'nden Uzat ya da Yinele seç."
-                                  if self.screen == "laptop" else "Monitöre şu an ulaşılamıyor.")
+                self.panel.notice(t("The laptop screen is off. First pick Extend or Duplicate in Quick › Screen layout.")
+                                  if self.screen == "laptop" else t("The monitor cannot be reached right now."))
             elif feature == "acm":
                 target = hdr.find(device)
                 ok = bool(target) and hdr.set_acm(target, value == 1)
-                log.info("otomatik renk yönetimi %s: %s", "açık" if value == 1 else "kapalı", ok)
+                log.info("auto colour management %s: %s", "on" if value == 1 else "off", ok)
                 if not ok:
-                    self.panel.notice("Otomatik renk yönetimi değiştirilemedi.")
+                    self.panel.notice(t("Auto colour management could not be changed."))
             else:
                 if feature == "resolution":
                     width, height = map(int, value.split("x"))
                     ok = sysinfo.set_mode(device, width, height)
                 elif feature == "orientation":
                     ok = sysinfo.set_mode(device, orient=value)
-                else:                                     # varsayılanlar: EDID'deki doğal mod, en yüksek Hz, yatay
+                else:                                     # defaults: native mode from the EDID, highest Hz, landscape
                     native = sysinfo.native_mode(self.laptop.model)
                     rates = self._rates or ([native[2]] if native else [])
                     ok = bool(native) and sysinfo.set_mode(device, native[0], native[1],
                                                            hz=max(rates) if rates else None, orient=0)
                 log.info("%s %s -> %s: %s", device, feature, value, ok)
                 if not ok:
-                    self.panel.notice("Bu ayar şu an uygulanamadı.")
-                self._rates_checked = 0.0             # seçenekler değişmiş olabilir: panel yeniden kurulur
+                    self.panel.notice(t("This setting could not be applied right now."))
+                self._rates_checked = 0.0             # the options may have changed: the panel is rebuilt
             self._edited_at = time.monotonic()
         elif feature == "hdr_video":
             if sysinfo.set_hdr_video(value == 1):
-                log.info("HDR video akışı: %s", "açık" if value == 1 else "kapalı")
+                log.info("HDR video streaming: %s", "on" if value == 1 else "off")
             else:
-                self.panel.notice("HDR video akışı değiştirilemedi.")
+                self.panel.notice(t("HDR video streaming could not be changed."))
         elif feature == "screen_timeout":
             if sysinfo.set_screen_timeout(value):
                 self._timeout = value
-                log.info("ekranı kapatma süresi: %s sn", value)
+                log.info("screen-off delay: %s s", value)
             else:
-                self.panel.notice("Ekranı kapatma süresi değiştirilemedi.")
+                self.panel.notice(t("The screen-off delay could not be changed."))
         elif feature == "projection":
             done = sysinfo.set_projection(value) if WINDOWS else \
                 sysinfo.set_projection(value, self.cfg["laptop_side"])
             if done:
-                log.info("ekran düzeni: %s", value)
+                log.info("screen layout: %s", value)
             else:
-                log.warning("ekran düzeni değiştirilemedi: %s", value)
-                self.panel.notice("Ekran düzeni değiştirilemedi.")
-            # Windows ekranları birkaç saniyede yeniden düzenler; sonra hızlar/durum yeniden okunur.
+                log.warning("screen layout could not be changed: %s", value)
+                self.panel.notice(t("The screen layout could not be changed."))
+            # The OS rearranges the screens over a few seconds; then rates and state are read again.
             self.root.after(3000, lambda: (setattr(self, "_rates_checked", 0.0), self._render()))
         self._render()
 
@@ -683,19 +704,19 @@ def main():
     )
     if not WINDOWS:
         return _main_linux()
-    # Aynı anda tek kopya çalışsın (kısayollar iki kez kaydedilemez).
+    # Only one copy at a time (hotkeys cannot be registered twice).
     mutex = kernel32.CreateMutexW(None, False, MUTEX_NAME)
-    if ctypes.get_last_error() == 183:      # ERROR_ALREADY_EXISTS: çalışan kopyanın panelini göster
+    if ctypes.get_last_error() == 183:      # ERROR_ALREADY_EXISTS: show the running copy's panel
         event = kernel32.OpenEventW(0x0002, False, SHOW_EVENT_NAME)   # EVENT_MODIFY_STATE
         if event:
-            ctypes.windll.user32.AllowSetForegroundWindow(-1)         # çalışan kopya öne gelebilsin
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)         # let the running copy come to the front
             kernel32.SetEvent(event)
             kernel32.CloseHandle(event)
         return 0
     show_event = kernel32.CreateEventW(None, False, False, SHOW_EVENT_NAME)
     try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)   # sistem DPI'ına göre net çizim
-        # Görev çubuğunda Python'un altında gruplanmasın, kendi simgesiyle görünsün.
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)   # sharp drawing at the system DPI
+        # Do not group under Python on the taskbar; show with its own icon.
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MonitorOSD.Panel")
     except (AttributeError, OSError):
         pass
@@ -707,20 +728,29 @@ def main():
         root.withdraw()
         messagebox.showerror(
             "MonitorOSD",
-            "Gerekli paket eksik: %s\n\nKurmak için:\n    python -m pip install pystray Pillow" % exc.name)
+            t("A required package is missing: %s\n\nTo install it:\n    python -m pip install pystray Pillow") % exc.name)
         return 1
     try:
-        App(pystray).run(show_event, show_panel="--hidden" not in sys.argv)
+        app = App(pystray)
+        app.run(show_event, show_panel="--hidden" not in sys.argv)
     except Exception:
-        log.exception("beklenmeyen hata")
+        log.exception("unexpected error")
         raise
     finally:
         kernel32.CloseHandle(mutex)
+    if app.restart:
+        _restart()
     return 0
 
 
+def _restart():
+    """Starts the app again with the panel shown (after a language change)."""
+    args = [a for a in sys.argv if a != "--hidden"]
+    os.execv(sys.executable, [sys.executable] + args)
+
+
 def _socket_path():
-    """Linux'ta tek kopya + kısayol mesajları için yerel soket (linux/osdctl.py de aynı yolu kullanır)."""
+    """Local socket on Linux for the single copy + hotkey messages (linux/osdctl.py uses the same path)."""
     folder = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
     return os.path.join(folder, "monitorosd-%d.sock" % os.getuid())
 
@@ -728,7 +758,7 @@ def _socket_path():
 def _main_linux():
     import socket
     path = _socket_path()
-    try:                                   # çalışan kopya varsa ona "paneli göster" de ve çık
+    try:                                   # if a copy is running, tell it "show the panel" and quit
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.settimeout(1)
             client.connect(path)
@@ -737,7 +767,7 @@ def _main_linux():
     except OSError:
         pass
     try:
-        os.unlink(path)                    # önceki çalışmadan kalan soket
+        os.unlink(path)                    # socket left over from an earlier run
     except FileNotFoundError:
         pass
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -752,12 +782,13 @@ def _main_linux():
         root.withdraw()
         messagebox.showerror(
             "MonitorOSD",
-            "Gerekli paket eksik: %s\n\nKurulum betiğini çalıştır:\n    bash linux/install.sh" % exc.name)
+            t("A required package is missing: %s\n\nRun the install script:\n    bash install.sh") % exc.name)
         return 1
     try:
-        App(pystray).run(server, show_panel="--hidden" not in sys.argv)
+        app = App(pystray)
+        app.run(server, show_panel="--hidden" not in sys.argv)
     except Exception:
-        log.exception("beklenmeyen hata")
+        log.exception("unexpected error")
         raise
     finally:
         server.close()
@@ -765,6 +796,8 @@ def _main_linux():
             os.unlink(path)
         except OSError:
             pass
+    if app.restart:
+        _restart()
     return 0
 
 

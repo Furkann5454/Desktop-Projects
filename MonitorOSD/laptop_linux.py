@@ -1,8 +1,8 @@
-"""laptop.py'nin Linux karşılığı: dizüstünün kendi ekranının parlaklığı /sys/class/backlight'tan.
+"""Linux counterpart of laptop.py: brightness of the laptop's own screen from /sys/class/backlight.
 
-Okuma dosyadan; yazma root gerektirmeyen systemd-logind çağrısıyla (Session.SetBrightness, GNOME'un
-kendi parlaklık tuşlarının kullandığı yol). Model adı iç ekranın EDID'inden, Windows'takiyle aynı
-biçimde (ör. "CMN162E"), böylece models.PANELS iki sistemde aynı çalışır.
+Reading from the file; writing through systemd-logind, which needs no root (Session.SetBrightness, the
+path GNOME's own brightness keys use). The model name comes from the internal screen's EDID in the same
+form as on Windows (e.g. "CMN162E"), so models.PANELS works the same on both systems.
 """
 
 import glob
@@ -19,7 +19,7 @@ try:
 except Exception:
     Gio = GLib = None
 
-_PREFERENCE = {"firmware": 0, "platform": 1, "raw": 2}       # GNOME'un seçtiği sırayla
+_PREFERENCE = {"firmware": 0, "platform": 1, "raw": 2}       # in the order GNOME picks them
 
 
 def _read(path):
@@ -31,7 +31,7 @@ def _read(path):
 
 
 def _backlight():
-    """Kullanılacak arka ışık klasörü (ör. /sys/class/backlight/intel_backlight) ya da None."""
+    """The backlight folder to use (e.g. /sys/class/backlight/intel_backlight) or None."""
     found = [p for p in glob.glob("/sys/class/backlight/*") if _read(os.path.join(p, "max_brightness"))]
     if not found:
         return None
@@ -51,7 +51,7 @@ def _panel_model():
 
 
 def _set_raw(name, path, raw):
-    """logind üzerinden (root gerekmez); olmazsa doğrudan dosyaya (yazma izni varsa)."""
+    """Through logind (no root needed); otherwise straight to the file (if it is writable)."""
     if Gio is not None:
         try:
             bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
@@ -61,13 +61,13 @@ def _set_raw(name, path, raw):
                           Gio.DBusCallFlags.NONE, 3000, None)
             return
         except Exception as exc:
-            log.info("logind SetBrightness başarısız, dosya deneniyor: %s", exc)
+            log.info("logind SetBrightness failed, trying the file: %s", exc)
     with open(os.path.join(path, "brightness"), "w") as fh:
         fh.write(str(raw))
 
 
 class Laptop:
-    """notify(state) iş parçacığından çağrılır: {"present", "model", "brightness"}."""
+    """notify(state) is called from the worker thread: {"present", "model", "brightness"}."""
 
     def __init__(self, notify):
         self._notify = notify
@@ -113,12 +113,12 @@ class Laptop:
                 try:
                     path = _backlight()
                     top = int(_read(os.path.join(path, "max_brightness")))
-                    # 0 arka ışığı tamamen kapatabilir; Windows'taki gibi en kısık ama açık kalsın.
+                    # 0 can turn the backlight off completely; keep it at the dimmest but on, as on Windows.
                     raw = max(1, round(pending * top / 100))
                     _set_raw(os.path.basename(path), path, raw)
                     self.brightness = pending
                 except (OSError, TypeError, ValueError) as exc:
-                    log.warning("dizüstü parlaklığı yazılamadı: %s", exc)
+                    log.warning("laptop brightness could not be written: %s", exc)
                     read = True
             if read:
                 self._read_now()
@@ -129,16 +129,16 @@ class Laptop:
         try:
             current = int(_read(os.path.join(path, "brightness")))
             top = int(_read(os.path.join(path, "max_brightness")))
-        except (TypeError, ValueError):          # arka ışık yok (masaüstü bilgisayar) / okunamadı
+        except (TypeError, ValueError):          # no backlight (desktop computer) / unreadable
             current = top = None
         if not path or not top:
             if self.present:
-                log.warning("dizüstü parlaklığı okunamadı")
+                log.warning("laptop brightness could not be read")
             self.present, self.brightness = False, None
             return
         self.model = self.model or _panel_model()
         self.brightness = round(current * 100 / top)
         if not self.present:
-            log.info("dizüstü ekranı bulundu: %s (%s, parlaklık %s)", self.model, os.path.basename(path),
+            log.info("laptop screen found: %s (%s, brightness %s)", self.model, os.path.basename(path),
                      self.brightness)
         self.present = True

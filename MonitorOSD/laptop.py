@@ -1,7 +1,7 @@
-"""Dizüstünün kendi ekranı: parlaklık Windows'un WMI arayüzüyle (DDC/CI değil).
+"""The laptop's own screen on Windows: brightness through WMI (not DDC/CI).
 
-WMI'a PowerShell üzerinden gidilir (ek paket gerekmez). Her çağrı ~0,5 sn sürdüğü için işler arka plan
-iş parçacığında yapılır; kaydırıcı sürüklenirken bekleyen son değer kazanır.
+WMI is reached through PowerShell (no extra package). Each call takes about 0.5 s, so the work runs on a
+background thread; while the slider is dragged, the last pending value wins.
 """
 
 import json
@@ -28,7 +28,7 @@ def _run(command):
 
 
 class Laptop:
-    """notify(state) iş parçacığından çağrılır: {"present", "model", "brightness"}."""
+    """notify(state) is called from the worker thread: {"present", "model", "brightness"}."""
 
     def __init__(self, notify):
         self._notify = notify
@@ -38,7 +38,7 @@ class Laptop:
         self._read = True
         self._stopping = False
         self.present = False
-        self.model = None             # ör. "CMN162E" (EDID üretici + ürün kodu)
+        self.model = None             # e.g. "CMN162E" (EDID manufacturer + product code)
         self.brightness = None
         self._thread = threading.Thread(target=self._loop, name="laptop-worker", daemon=True)
 
@@ -75,7 +75,7 @@ class Laptop:
                     _run(_WRITE % pending)
                     self.brightness = pending
                 except (OSError, subprocess.SubprocessError) as exc:
-                    log.warning("dizüstü parlaklığı yazılamadı: %s", exc)
+                    log.warning("laptop brightness could not be written: %s", exc)
                     read = True
             if read:
                 self._read_now()
@@ -86,7 +86,7 @@ class Laptop:
             data = json.loads(_run(_READ) or "null")
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             if self.present:
-                log.warning("dizüstü parlaklığı okunamadı: %s", exc)
+                log.warning("laptop brightness could not be read: %s", exc)
             data = None
         if not data:
             self.present, self.brightness = False, None
@@ -95,5 +95,5 @@ class Laptop:
         self.model = parts[1] if len(parts) > 1 else None
         self.brightness = data.get("CurrentBrightness")
         if not self.present:
-            log.info("dizüstü ekranı bulundu: %s (parlaklık %s)", self.model, self.brightness)
+            log.info("laptop screen found: %s (brightness %s)", self.model, self.brightness)
         self.present = True

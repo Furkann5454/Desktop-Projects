@@ -1,10 +1,10 @@
-"""hotkeys.py'nin Linux (GNOME) karşılığı.
+"""Linux (GNOME) counterpart of hotkeys.py.
 
-Wayland'de bir uygulama kendi başına genel kısayol kaydedemez. Bu yüzden config.json'daki kısayollar
-GNOME'un "Özel kısayollar"ına (Ayarlar > Klavye > Klavye kısayolları > Özel kısayollar) yazılır;
-GNOME tuşa basılınca linux/osdctl.py'yi çalıştırır, o da çalışan MonitorOSD'ye yerel soketten haber
-verir. X11 oturumunda da aynı şekilde çalışır. Kısayollar uygulama her açıldığında config.json'a göre
-eşitlenir; MonitorOSD'nin kendi eklemedikleri hiçbir kısayola dokunulmaz.
+On Wayland an app cannot register global hotkeys by itself. So the hotkeys in config.json are written
+into GNOME's custom shortcuts (Settings > Keyboard > Keyboard Shortcuts > Custom Shortcuts); when the key
+is pressed GNOME runs linux/osdctl.py, which tells the running MonitorOSD over a local socket. It works
+the same way in an X11 session. The shortcuts are synced with config.json every time the app starts;
+shortcuts MonitorOSD did not add itself are never touched.
 """
 
 import os
@@ -13,6 +13,7 @@ import sys
 import threading
 
 import config
+from i18n import t
 
 try:
     from gi.repository import Gio
@@ -23,12 +24,12 @@ MEDIA_KEYS = "org.gnome.settings-daemon.plugins.media-keys"
 CUSTOM = MEDIA_KEYS + ".custom-keybinding"
 BASE = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/"
 PREFIX = BASE + "monitorosd-"
-# Aynı tuşu kullanıyor olabilecek GNOME kısayol şemaları (çakışma denetimi için)
+# GNOME shortcut schemas that may use the same key (for the clash check)
 OTHER_SCHEMAS = ("org.gnome.desktop.wm.keybindings", "org.gnome.shell.keybindings",
                  "org.gnome.mutter.keybindings", "org.gnome.mutter.wayland.keybindings", MEDIA_KEYS)
 
-LABELS = {"brightness_up": "parlaklık +", "brightness_down": "parlaklık -",
-          "next_profile": "sonraki profil", "keep_input": "yeni girişi koru"}
+LABELS = {"brightness_up": t("brightness +"), "brightness_down": t("brightness -"),
+          "next_profile": t("next profile"), "keep_input": t("keep new input")}
 
 _MODS = {"ctrl": "<Control>", "control": "<Control>", "alt": "<Alt>", "shift": "<Shift>", "win": "<Super>",
          "super": "<Super>"}
@@ -44,12 +45,12 @@ SYMBOLS = {"up": "↑", "down": "↓", "left": "←", "right": "→"}
 
 
 def pretty(combo):
-    """'ctrl+alt+up' -> 'Ctrl+Alt+↑' (hotkeys.py ile aynı)"""
+    """'ctrl+alt+up' -> 'Ctrl+Alt+↑' (same as hotkeys.py)"""
     return "+".join(SYMBOLS.get(p, p.capitalize()) for p in combo.lower().replace(" ", "").split("+"))
 
 
 def accel(combo):
-    """'ctrl+alt+up' -> '<Control><Alt>Up' ya da geçersizse None."""
+    """'ctrl+alt+up' -> '<Control><Alt>Up', or None if invalid."""
     mods, key = [], None
     for part in combo.lower().replace(" ", "").split("+"):
         if part in _MODS:
@@ -64,7 +65,7 @@ def accel(combo):
 
 
 def _normal(text):
-    """GTK kısayol yazısını karşılaştırılabilir hale getirir: (değiştiriciler, tuş)."""
+    """Makes a GTK accelerator comparable: (modifiers, key)."""
     mods, rest = set(), text.strip()
     while rest.startswith("<") and ">" in rest:
         token, rest = rest[:rest.index(">") + 1], rest[rest.index(">") + 1:]
@@ -80,7 +81,7 @@ def _schema(name):
 
 
 def _conflicts(wanted):
-    """{ad: başka GNOME kısayolunun adı} — aynı tuşu GNOME'un kendi kısayolu da kullanıyorsa."""
+    """{name: the other GNOME shortcut} — when one of GNOME's own shortcuts uses the same key."""
     found = {}
     for schema_name in OTHER_SCHEMAS:
         schema = _schema(schema_name)
@@ -108,9 +109,9 @@ def command(name):
 
 
 def sync(bindings):
-    """config.json'daki kısayolları GNOME'a yazar. (kaydedilemeyenler, açıklama) döndürür."""
+    """Writes the hotkeys in config.json into GNOME. Returns (not registered, note)."""
     if _schema(MEDIA_KEYS) is None or _schema(CUSTOM) is None:
-        return [c for c in bindings.values() if c], "GNOME kısayol ayarları bulunamadı"
+        return [c for c in bindings.values() if c], t("GNOME shortcut settings not found")
     wanted, failed = {}, []
     for name, combo in bindings.items():
         if not combo:
@@ -134,7 +135,7 @@ def sync(bindings):
                 entry.set_string(key, text)
         new.append(path)
     for path in ours:
-        if path not in new:                              # config.json'dan çıkarılmış kısayol
+        if path not in new:                              # hotkey removed from config.json
             entry = Gio.Settings.new_with_path(CUSTOM, path)
             for key in ("name", "command", "binding"):
                 entry.reset(key)
@@ -145,13 +146,13 @@ def sync(bindings):
     failed += [b for n, b in bindings.items() if n in clash]
     note = None
     if clash:
-        note = "GNOME'un kendi kısayoluyla çakışıyor: " + ", ".join(
+        note = t("Clashes with a GNOME shortcut: ") + ", ".join(
             "%s (%s)" % (pretty(bindings[n]), clash[n]) for n in clash)
     return failed, note
 
 
 def remove_all():
-    """MonitorOSD'nin eklediği bütün GNOME kısayollarını siler (kaldırma betiği kullanır)."""
+    """Deletes every GNOME shortcut MonitorOSD added (used by the uninstall script)."""
     if _schema(MEDIA_KEYS) is None or _schema(CUSTOM) is None:
         return
     media = Gio.Settings.new(MEDIA_KEYS)
@@ -166,8 +167,8 @@ def remove_all():
 
 
 class Hotkeys(threading.Thread):
-    """Windows'taki Hotkeys ile aynı arayüz. Tuş olayları buraya değil, soket üzerinden
-    monitorosd.pyw'ye gelir (osdctl.py); bu sınıf sadece GNOME'a kaydı yapar."""
+    """Same interface as Hotkeys on Windows. Key presses do not arrive here but at monitorosd.pyw over the
+    socket (osdctl.py); this class only registers them with GNOME."""
 
     def __init__(self, bindings, callback):
         super().__init__(name="hotkeys", daemon=True)
@@ -180,7 +181,7 @@ class Hotkeys(threading.Thread):
     def run(self):
         try:
             self.failed, self.note = sync(self._bindings)
-        except Exception as exc:                          # GNOME ayarları beklenmedik durumda
+        except Exception as exc:                          # GNOME settings in an unexpected state
             self.failed, self.note = [c for c in self._bindings.values() if c], str(exc)
         self.ready.set()
 

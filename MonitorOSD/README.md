@@ -7,7 +7,7 @@ the monitor over DDC/CI. It also covers the laptop screen, the refresh rate and
 the screen layout (laptop only, duplicate, extend, external only).
 
 Runs on Ubuntu (GNOME) and Windows from the same code. The interface is in
-Turkish.
+English and Turkish (tray menu **Language**).
 
 ## Features
 
@@ -42,7 +42,7 @@ cd Desktop-Projects/MonitorOSD
 **Ubuntu**
 
 ```bash
-bash kur.sh
+bash install.sh
 ```
 
 The script asks for your password once: it installs the packages with apt, turns
@@ -50,24 +50,24 @@ on the `i2c-dev` module and adds a udev rule so your user can talk to the
 monitor without root. It copies the app to `~/.local/share/monitorosd`, adds it
 to the application menu and registers the hotkeys. GNOME uses Ctrl+Alt+↑/↓ for
 switching workspaces; the script frees them and saves the old binding in
-`~/.config/monitorosd/gnome-kisayol-yedek.txt`.
+`~/.config/monitorosd/gnome-shortcut-backup.txt`.
 
-- `bash kur.sh --autostart` also starts it in the background when you log in.
-- `bash kur.sh --nvidia-i2c` is for NVIDIA's proprietary driver when DDC/CI does
+- `bash install.sh --autostart` also starts it in the background when you log in.
+- `bash install.sh --nvidia-i2c` is for NVIDIA's proprietary driver when DDC/CI does
   not answer.
 - To remove it: `bash ~/.local/share/monitorosd/app/linux/uninstall.sh`
   (add `--purge` to delete the settings too).
 
 **Windows**
 
-Double-click `windows\kur.bat`, or run it from a terminal. It installs pystray and
+Double-click `windows\install.bat`, or run it from a terminal. It installs pystray and
 Pillow with pip and adds MonitorOSD to the Start menu.
-`windows\kur.bat --autostart` also starts it at login;
-`windows\kur.bat --uninstall` removes the shortcuts.
+`windows\install.bat --autostart` also starts it at login;
+`windows\install.bat --uninstall` removes the shortcuts.
 
 ## Settings
 
-The tray menu has **Ayar dosyasını aç (config.json)**. The file is at
+The tray menu has **Open settings file (config.json)**. The file is at
 `~/.config/monitorosd/config.json` on Ubuntu and next to `monitorosd.pyw` on
 Windows. It holds the profiles, hotkeys and panel options. Each key has a comment
 in `config.py`.
@@ -75,6 +75,8 @@ in `config.py`.
 - `inputs`: empty by default, so the input sources come from the monitor. To
   name them yourself: `[{"name": "PC", "value": 15}, {"name": "Console", "value": 17}]`
   (MCCS values: 15 DisplayPort 1, 16 DisplayPort 2, 17 HDMI 1, 18 HDMI 2).
+- `language`: `"auto"` (follows the system language), `"en"` or `"tr"`. The tray
+  menu **Language** sets it and restarts the app.
 - `laptop_side`: on Ubuntu, which side of the monitor the laptop screen goes when
   you pick *Extend* (`"left"` or `"right"`).
 
@@ -86,7 +88,7 @@ follow the standard, refresh rates the current cable may not offer, and the
 monitor's own OSD menu for the learning tool. It has an entry for the Gigabyte
 G27Q20; add your model there if it needs one.
 
-The learning tool (`ogren.py`, tray menu **Monitör ayarlarını öğren…**) finds the
+The learning tool (`learn.py`, tray menu **Learn monitor settings…**) finds the
 DDC/CI codes for menu settings that are not in the MCCS standard, such as
 Overdrive or Black Equalizer. It only reads from the monitor while you change the
 setting with the monitor's own buttons. It appears only for models whose menu is
@@ -102,7 +104,7 @@ listed in `models.py`.
   GNOME's verify-only mode), switching inputs.
 - **Windows is not tested in this version.** The Windows modules come from a
   version that ran on Windows; the shared code changed since (capabilities, models)
-  and `windows/kur.bat` is new.
+  and `windows/install.bat` is new.
 
 ## License
 

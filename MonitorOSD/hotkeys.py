@@ -1,4 +1,4 @@
-"""Global klavye kısayolları: RegisterHotKey + kendi mesaj döngüsü (saf ctypes)."""
+"""Global hotkeys on Windows: RegisterHotKey + its own message loop (plain ctypes)."""
 
 import ctypes
 import threading
@@ -32,7 +32,7 @@ SYMBOLS = {"up": "↑", "down": "↓", "left": "←", "right": "→"}
 
 
 def parse(combo):
-    """'ctrl+alt+up' -> (modifiers, virtual_key) veya geçersizse None."""
+    """'ctrl+alt+up' -> (modifiers, virtual_key), or None if invalid."""
     mods, key = 0, None
     for part in combo.lower().replace(" ", "").split("+"):
         if part in MODIFIERS:
@@ -53,18 +53,18 @@ def pretty(combo):
 
 class Hotkeys(threading.Thread):
     def __init__(self, bindings, callback):
-        """bindings: {ad: 'ctrl+alt+up'}; callback(ad) kısayol iş parçacığından çağrılır."""
+        """bindings: {name: 'ctrl+alt+up'}; callback(name) is called from the hotkey thread."""
         super().__init__(name="hotkeys", daemon=True)
         self._bindings = bindings
         self._callback = callback
         self._thread_id = None
         self.ready = threading.Event()
-        self.failed = []      # kaydedilemeyen kombinasyonlar (başka program kullanıyor / geçersiz)
+        self.failed = []      # combinations that could not be registered (used by another program / invalid)
 
     def run(self):
         self._thread_id = kernel32.GetCurrentThreadId()
         msg = wintypes.MSG()
-        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)   # mesaj kuyruğunu oluştur
+        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)   # create the message queue
         ids = {}
         for number, (name, combo) in enumerate(self._bindings.items(), start=1):
             if not combo:

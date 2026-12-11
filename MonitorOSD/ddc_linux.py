@@ -1,13 +1,13 @@
-"""DDC/CI arka ucu, Linux: /dev/i2c-N üzerinden doğrudan (saf Python, ek paket yok).
+"""DDC/CI back end on Linux: straight over /dev/i2c-N (plain Python, no extra package).
 
-Windows'ta dxva2.dll'in yaptığını burada protokol düzeyinde yapıyoruz (VESA DDC/CI 1.1):
-  okuma isteği  -> 0x37: 51 82 01 <kod> <sağlama>
-  cevap         <- 0x37: 6E 88 02 <sonuç> <kod> <tür> <maxH> <maxL> <değerH> <değerL> <sağlama>
-  yazma         -> 0x37: 51 84 03 <kod> <değerH> <değerL> <sağlama>
-Gerekenler: i2c-dev çekirdek modülü ve /dev/i2c-* için kullanıcı izni (linux/install.sh kurar).
+What dxva2.dll does on Windows is done here at the protocol level (VESA DDC/CI 1.1):
+  read request  -> 0x37: 51 82 01 <code> <checksum>
+  reply         <- 0x37: 6E 88 02 <result> <code> <type> <maxH> <maxL> <valueH> <valueL> <checksum>
+  write         -> 0x37: 51 84 03 <code> <valueH> <valueL> <checksum>
+Needs: the i2c-dev kernel module and user access to /dev/i2c-* (linux/install.sh sets both up).
 
-Monitör adı Windows'takiyle aynı biçimde EDID'den üretilir (üretici + ürün kodu, ör. "GBT2748"); böylece
-models.py ve ogrenilen.json iki sistemde aynı çalışır.
+The monitor name is built from the EDID in the same form as on Windows (manufacturer + product code,
+e.g. "GBT2748"), so models.py and learned.json work the same on both systems.
 """
 
 import contextlib
@@ -28,16 +28,16 @@ EDID_ADDR = 0x50
 EDID_HEADER = b"\x00\xff\xff\xff\xff\xff\xff\x00"
 
 RETRIES = 4
-REPLY_DELAY = 0.045      # istekten sonra cevabı okumadan önce (standart: en az 40 ms)
-GAP = 0.05               # iki komut arası (standart: en az 50 ms)
-SETTLE = 0.05            # yazmadan sonra monitörün toparlanması için bekleme (Windows'taki gibi)
+REPLY_DELAY = 0.045      # after a request, before reading the reply (standard: at least 40 ms)
+GAP = 0.05               # between two commands (standard: at least 50 ms)
+SETTLE = 0.05            # wait for the monitor to settle after a write (as on Windows)
 
-# İç ekran bağlayıcıları DDC/CI konuşmaz; dizüstü parlaklığı laptop_linux.py'de.
+# Internal screen connectors do not speak DDC/CI; laptop brightness is in laptop_linux.py.
 _INTERNAL = ("eDP", "LVDS", "DSI")
 
 
 def edid_info(edid):
-    """EDID -> (üretici, ürün kodu "2748", model adı ya da None) veya geçersizse None."""
+    """EDID -> (manufacturer, product code "2748", model name or None), or None if invalid."""
     if len(edid) < 128 or edid[:8] != EDID_HEADER:
         return None
     raw = edid[8] << 8 | edid[9]
@@ -80,16 +80,16 @@ def _read_edid(bus):
         try:
             fcntl.ioctl(fd, I2C_SLAVE, EDID_ADDR)
         except OSError:
-            fcntl.ioctl(fd, I2C_SLAVE_FORCE, EDID_ADDR)     # adresi çekirdeğin EEPROM sürücüsü tutuyorsa
-        for attempt in range(2):                            # bozuk veri gelirse bir kez daha
-            fcntl.flock(fd, fcntl.LOCK_EX)                  # DdcDisplay._exclusive ile aynı kilit
+            fcntl.ioctl(fd, I2C_SLAVE_FORCE, EDID_ADDR)     # in case the kernel's EEPROM driver holds the address
+        for attempt in range(2):                            # once more if garbled data comes back
+            fcntl.flock(fd, fcntl.LOCK_EX)                  # same lock as DdcDisplay._exclusive
             try:
                 os.write(fd, b"\x00")
                 data = os.read(fd, 128)
                 if data[:8] == EDID_HEADER:
                     return data
             except OSError:
-                return None                                 # hatta cihaz yok (cevap vermiyor)
+                return None                                 # no device on the bus (not answering)
             finally:
                 fcntl.flock(fd, fcntl.LOCK_UN)
             time.sleep(GAP)
@@ -101,7 +101,7 @@ def _read_edid(bus):
 
 
 def _drm_connectors():
-    """[(bus ya da None, EDID, DRM bağlayıcı adı ör. 'HDMI-A-1')] — bağlı harici ekranlar."""
+    """[(bus or None, EDID, DRM connector name e.g. 'HDMI-A-1')] — connected external screens."""
     found = []
     for path in sorted(glob.glob("/sys/class/drm/card*-*")):
         connector = os.path.basename(path).split("-", 1)[1]
@@ -113,7 +113,7 @@ def _drm_connectors():
         bus = None
         if os.path.exists(os.path.join(path, "ddc")):                 # i915, nouveau, radeon
             bus = _bus_number(os.path.join(path, "ddc"))
-        if bus is None:                                               # amdgpu: i2c-N alt klasörü
+        if bus is None:                                               # amdgpu: i2c-N subfolder
             for sub in glob.glob(os.path.join(path, "i2c-*")):
                 bus = _bus_number(sub)
                 break
@@ -122,7 +122,7 @@ def _drm_connectors():
 
 
 def _mutter_connector(info, drm_name):
-    """EDID'deki monitörün Mutter'daki bağlayıcı adı (sysinfo/hdr bu adı kullanır)."""
+    """Mutter's connector name for the monitor with this EDID (sysinfo/hdr use this name)."""
     current = mutter.state()
     if current is not None and info:
         vendor, code, name = info
@@ -140,8 +140,8 @@ def _mutter_connector(info, drm_name):
 class DdcDisplay(Display):
     @property
     def features(self):
-        # controls.CODES, öğrenilen ayarlar yeniden yüklenince değişir; her seferinde güncelini al.
-        return tuple(controls.CODES) + ("hdr",)      # "hdr": salt okunur, 1 = GNOME'da HDR açık
+        # controls.CODES changes when the learned settings are reloaded; take the current one every time.
+        return tuple(controls.CODES) + ("hdr",)      # "hdr": read-only, 1 = HDR on in GNOME
 
     def __init__(self, bus, edid, device):
         self.bus = bus
@@ -151,9 +151,9 @@ class DdcDisplay(Display):
         vendor, code, model = info or ("", "", None)
         self.name = vendor + code if info else "i2c-%d" % bus
         self.description = model or self.name
-        self.device = device                                # Mutter bağlayıcı adı (ör. "DP-1")
+        self.device = device                                # Mutter connector name (e.g. "DP-1")
         self.hardware_id = "MONITOR\\%s\\i2c-%d" % (self.name, bus)
-        self._handle = self                                 # ogren.py için (Windows'ta ham tutamaç)
+        self._handle = self                                 # for learn.py (the raw handle on Windows)
 
     def _wait(self, seconds):
         remaining = self._last + seconds - time.monotonic()
@@ -162,9 +162,9 @@ class DdcDisplay(Display):
 
     @contextlib.contextmanager
     def _exclusive(self):
-        """Bir DDC işlemi (istek + cevap) boyunca hattı başka süreçlere kapatır: panel açıkken
-        ogren.py ya da kurulumdaki monitör testi aynı hatta konuşursa cevaplar karışır.
-        Kilit, standart 50 ms'lik ara dolmadan bırakılmaz; sıradaki süreç hemen yazabilir."""
+        """Keeps other processes off the bus for one DDC exchange (request + reply): if learn.py or the
+        installer's monitor test talks on the same bus while the panel is open, replies get mixed up.
+        The lock is not released before the standard 50 ms gap is over, so the next process can write at once."""
         fcntl.flock(self._fd, fcntl.LOCK_EX)
         try:
             yield
@@ -182,10 +182,10 @@ class DdcDisplay(Display):
             self._last = time.monotonic()
 
     def read_code(self, code):
-        """Ham VCP okuması: (mevcut, maksimum). Desteklenmiyorsa ya da cevap yoksa DisplayError."""
+        """Raw VCP read: (current, maximum). DisplayError if unsupported or there is no reply."""
         if self._fd is None:
-            raise DisplayError("kapalı")
-        error = "cevap yok"
+            raise DisplayError("closed")
+        error = "no reply"
         for _ in range(RETRIES):
             try:
                 with self._exclusive():
@@ -196,25 +196,25 @@ class DdcDisplay(Display):
             except OSError as exc:
                 error = "i2c: %s" % exc
                 continue
-            if len(reply) < 11 or reply[1] == 0x80:              # boş cevap: monitör meşgul
-                error = "boş cevap"
+            if len(reply) < 11 or reply[1] == 0x80:              # empty reply: monitor busy
+                error = "empty reply"
                 continue
             if reply[0] != 0x6E or reply[1] != 0x88 or reply[2] != 0x02 or reply[4] != code:
                 error = "beklenmeyen cevap %s" % reply.hex()
                 continue
             if _checksum(0x50, reply[:10]) != reply[10]:
-                error = "sağlama hatası"
+                error = "checksum error"
                 continue
             if reply[3] != 0:
                 raise DisplayError("VCP %02X desteklenmiyor" % code)
             return reply[8] << 8 | reply[9], reply[6] << 8 | reply[7]
-        raise DisplayError("VCP %02X okunamadı: %s" % (code, error))
+        raise DisplayError("VCP %02X could not be read: %s" % (code, error))
 
     def probe(self):
         self.read("brightness")
 
     def capabilities(self):
-        """MCCS yetenek dizesi (VCP F3 isteği, parça parça okunur) ya da None."""
+        """The MCCS capabilities string (VCP F3 request, read in pieces) or None."""
         if self._fd is None:
             return None
         text, offset = b"", 0
@@ -228,7 +228,7 @@ class DdcDisplay(Display):
                         self._last = time.monotonic()
                 except OSError:
                     continue
-                size = reply[1] & 0x7F                   # cevap: 6E 80|n E3 ofsH ofsL veri... sağlama
+                size = reply[1] & 0x7F                   # reply: 6E 80|n E3 offH offL data... checksum
                 if (reply[0] == 0x6E and reply[2] == 0xE3 and 3 <= size <= 35
                         and (reply[3] << 8 | reply[4]) == offset
                         and _checksum(0x50, reply[:size + 2]) == reply[size + 2]):
@@ -247,8 +247,8 @@ class DdcDisplay(Display):
             target = hdr.find(self.device)
             return (1 if target and hdr.is_on(target) else 0), 1
         code = controls.CODES.get(feature)
-        if code is None:                      # ayarlar yeniden yüklenirken listeden çıkmış
-            raise DisplayError("bilinmeyen ayar: %s" % feature)
+        if code is None:                      # dropped from the list while the settings were reloaded
+            raise DisplayError("unknown setting: %s" % feature)
         current, top = self.read_code(code)
         if feature in controls.LOW_BYTE:
             return current & 0xFF, 0
@@ -257,9 +257,9 @@ class DdcDisplay(Display):
     def write(self, feature, value):
         code = controls.CODES.get(feature)
         if code is None:
-            raise DisplayError("bilinmeyen ayar: %s" % feature)
+            raise DisplayError("unknown setting: %s" % feature)
         if self._fd is None:
-            raise DisplayError("kapalı")
+            raise DisplayError("closed")
         value = int(value) & 0xFFFF
         error = None
         for _ in range(RETRIES):
@@ -271,7 +271,7 @@ class DdcDisplay(Display):
             except OSError as exc:
                 error = exc
                 time.sleep(GAP)
-        raise DisplayError("%s yazılamadı: %s" % (feature, error))
+        raise DisplayError("%s could not be written: %s" % (feature, error))
 
     def close(self):
         if self._fd is not None:
@@ -280,10 +280,10 @@ class DdcDisplay(Display):
 
 
 def find_displays():
-    """Bağlı harici monitörler için DdcDisplay listesi (DDC'ye cevap verip vermediğine bakmadan).
+    """DdcDisplay list for the connected external monitors (whether or not they answer DDC).
 
-    Önce DRM bağlayıcılarının bildirdiği i2c hatları; NVIDIA'nın kapalı sürücüsü gibi bunu
-    bildirmeyenlerde izin verilen bütün i2c hatlarında EDID aranır. Kullanılmayanlar close() ile kapatılmalı.
+    First the i2c buses the DRM connectors report; with drivers that do not report them, such as NVIDIA's
+    proprietary one, every accessible i2c bus is searched for an EDID. Close the ones you do not use.
     """
     candidates, seen = [], set()
     connectors = _drm_connectors()
@@ -304,7 +304,7 @@ def find_displays():
             if not edid or (edid_info(edid) or ("",))[0] == "":
                 continue
             if edid[:128] in internal:
-                continue                      # dizüstünün kendi paneli
+                continue                      # the laptop's own panel
             connector = next((c for e, c in unmatched if e[:128] == edid[:128]), None)
             seen.add(bus)
             candidates.append((bus, edid, connector))
@@ -313,5 +313,5 @@ def find_displays():
         try:
             displays.append(DdcDisplay(bus, edid, _mutter_connector(edid_info(edid) if edid else None, connector)))
         except OSError:
-            continue                          # izin yok / hat kayboldu
+            continue                          # no access / bus gone
     return displays

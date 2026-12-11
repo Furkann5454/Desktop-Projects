@@ -1,4 +1,4 @@
-"""DDC/CI arka ucu: saf ctypes ile user32.dll + dxva2.dll. Dış bağımlılık yok."""
+"""DDC/CI back end on Windows: plain ctypes with user32.dll + dxva2.dll. No outside dependencies."""
 
 import ctypes
 import time
@@ -8,9 +8,9 @@ import controls
 import hdr
 from display import Display, DisplayError
 
-RETRIES = 3          # DDC ilk denemede boş dönebiliyor
-RETRY_DELAY = 0.05   # saniye
-SETTLE = 0.05        # yazmadan sonra monitörün toparlanması için bekleme
+RETRIES = 3          # DDC can come back empty on the first try
+RETRY_DELAY = 0.05   # seconds
+SETTLE = 0.05        # wait for the monitor to settle after a write
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 dxva2 = ctypes.WinDLL("dxva2", use_last_error=True)
@@ -81,15 +81,15 @@ dxva2.CapabilitiesRequestAndCapabilitiesReply.restype = wintypes.BOOL
 
 def _last_error():
     code = ctypes.get_last_error()
-    text = ctypes.FormatError(code).strip() if code else "bilinmeyen hata"
+    text = ctypes.FormatError(code).strip() if code else "unknown error"
     return "0x%08X %s" % (code & 0xFFFFFFFF, text)
 
 
 class DdcDisplay(Display):
     @property
     def features(self):
-        # controls.CODES, öğrenilen ayarlar yeniden yüklenince değişir; her seferinde güncelini al.
-        return tuple(controls.CODES) + ("hdr",)      # "hdr": salt okunur, 1 = Windows'ta HDR açık
+        # controls.CODES changes when the learned settings are reloaded; take the current one every time.
+        return tuple(controls.CODES) + ("hdr",)      # "hdr": read-only, 1 = HDR on in Windows
 
     def __init__(self, handle, description, device, hardware_id):
         self._handle = handle
@@ -103,7 +103,7 @@ class DdcDisplay(Display):
         self._read_vcp("brightness")
 
     def capabilities(self):
-        """MCCS yetenek dizesi ya da None (monitör vermiyorsa)."""
+        """The MCCS capabilities string, or None (if the monitor does not give one)."""
         for _ in range(RETRIES):
             size = wintypes.DWORD()
             if dxva2.GetCapabilitiesStringLength(self._handle, ctypes.byref(size)) and size.value:
@@ -115,40 +115,40 @@ class DdcDisplay(Display):
 
     def read(self, feature):
         if feature == "hdr":
-            # Salt okunur bilgi. G27Q20 HDR açıkken parlaklık komutunu kabul edip geri bildiriyor ama
-            # ekrana uygulamıyor (2026-11-17 testinde gözle doğrulandı); arayüz bunu göstermek için kullanır.
+            # Read-only. With HDR on, the G27Q20 accepts and reports back the brightness command but does
+            # not apply it (checked by eye on 2026-11-17); the interface uses this to show it.
             target = hdr.find(self.device)
             return (1 if target and hdr.is_on(target) else 0), 1
         return self._read_vcp(feature)
 
     def _read_vcp(self, feature):
         code = controls.CODES.get(feature)
-        if code is None:                      # ayarlar yeniden yüklenirken listeden çıkmış
-            raise DisplayError("bilinmeyen ayar: %s" % feature)
+        if code is None:                      # dropped from the list while the settings were reloaded
+            raise DisplayError("unknown setting: %s" % feature)
         vtype, cur, top = ctypes.c_int(), wintypes.DWORD(), wintypes.DWORD()
         for _ in range(RETRIES):
             if dxva2.GetVCPFeatureAndVCPFeatureReply(
                 self._handle, code, ctypes.byref(vtype), ctypes.byref(cur), ctypes.byref(top)
             ):
                 if feature in controls.LOW_BYTE:
-                    # Seçenek kodu düşük baytta; bazı monitörler üst bayta başka bilgi koyuyor.
+                    # Option codes are in the low byte; some monitors put other data in the high byte.
                     return cur.value & 0xFF, 0
                 return cur.value, top.value
             error = _last_error()
             time.sleep(RETRY_DELAY)
-        raise DisplayError("%s okunamadı: %s" % (feature, error))
+        raise DisplayError("%s could not be read: %s" % (feature, error))
 
     def write(self, feature, value):
         code = controls.CODES.get(feature)
-        if code is None:                      # ayarlar yeniden yüklenirken listeden çıkmış
-            raise DisplayError("bilinmeyen ayar: %s" % feature)
+        if code is None:                      # dropped from the list while the settings were reloaded
+            raise DisplayError("unknown setting: %s" % feature)
         for _ in range(RETRIES):
             if dxva2.SetVCPFeature(self._handle, code, int(value)):
                 time.sleep(SETTLE)
                 return
             error = _last_error()
             time.sleep(RETRY_DELAY)
-        raise DisplayError("%s yazılamadı: %s" % (feature, error))
+        raise DisplayError("%s could not be written: %s" % (feature, error))
 
     def close(self):
         if self._handle is not None:
@@ -157,9 +157,9 @@ class DdcDisplay(Display):
 
 
 def find_displays():
-    """Bağlı tüm fiziksel monitörler için DdcDisplay listesi (DDC'ye cevap verip vermediğine bakmadan).
+    """DdcDisplay list for every connected physical monitor (whether or not it answers DDC).
 
-    Dönen her nesne kullanılmayacaksa close() ile kapatılmalı.
+    Close every returned object you do not use with close().
     """
     hmonitors = []
 

@@ -1,5 +1,5 @@
 # Windows'ta ayarlar ve günlük uygulama klasöründe oluşur (Linux'ta ~/.config/monitorosd)
 config.json
-ogrenilen.json
+learned.json
 monitorosd.log
 __pycache__/

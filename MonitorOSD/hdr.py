@@ -1,12 +1,13 @@
-"""HDR açıkken parlaklık: Windows'un "SDR içerik parlaklığı" ayarı (saf ctypes, user32 DisplayConfig).
+"""Brightness while HDR is on: Windows' "SDR content brightness" setting (plain ctypes, user32 DisplayConfig).
 
-G27Q20 HDR modunda arka ışığını kilitliyor (VCP 0x10 kabul edilip yok sayılıyor; gözle test edildi).
-O durumda ekrandaki normal (SDR) içeriğin parlaklığını Windows belirler: Ayarlar > Ekran > HDR'deki
-"SDR içerik parlaklığı" kaydırıcısı. Bu ayar masaüstü, pencereler, Başlat menüsü ve ekran alıntısı
-dahil bütün SDR içeriğe eşit uygulanır; HDR video/oyun monitörün kendi HDR parlaklığında kalır.
+Some monitors (e.g. the G27Q20) lock their backlight in HDR mode (VCP 0x10 is accepted and ignored;
+checked by eye). Windows then sets the brightness of normal (SDR) content on screen: the "SDR content
+brightness" slider in Settings > Display > HDR. It applies equally to all SDR content, including the
+desktop, windows, the Start menu and screenshots; HDR video and games stay at the monitor's own HDR
+brightness.
 
-Okuma belgeli API'dir; yazma (tip 0xFFFFFFEE) Windows'un belgelemediği ama Ayarlar uygulamasının
-kullandığı çağrıdır. Değeri Windows kendisi saklar.
+Reading is a documented API; writing (type 0xFFFFFFEE) is a call Windows does not document but its
+Settings app uses. Windows stores the value itself.
 """
 
 import ctypes
@@ -21,11 +22,11 @@ _GET_SOURCE_NAME = 1
 _GET_ADVANCED_COLOR_INFO = 9
 _GET_SDR_WHITE_LEVEL = 11
 _SET_SDR_WHITE_LEVEL = 0xFFFFFFEE
-_LEVEL_MIN, _LEVEL_STEP = 1000, 50      # 1000 = 80 nit; Windows kaydırıcısı 0-100 -> 1000-6000
+_LEVEL_MIN, _LEVEL_STEP = 1000, 50      # 1000 = 80 nits; Windows slider 0-100 -> 1000-6000
 
 
 def _query(kind, size, ids):
-    """DisplayConfigGetDeviceInfo; başarılıysa dönen paketin ham baytları, değilse None."""
+    """DisplayConfigGetDeviceInfo; the raw bytes of the returned packet on success, else None."""
     packet = struct.pack("<II", kind, size) + ids
     buffer = ctypes.create_string_buffer(packet.ljust(size, b"\0"), size)
     if _user32.DisplayConfigGetDeviceInfo(buffer) != 0:
@@ -34,7 +35,7 @@ def _query(kind, size, ids):
 
 
 def find(gdi_name):
-    r"""'\\.\DISPLAY6' gibi bir ekran adının DisplayConfig hedef kimliği (12 bayt) ya da None."""
+    r"""The DisplayConfig target id (12 bytes) of a display name such as '\\.\DISPLAY6', or None."""
     paths, modes = ctypes.c_uint32(), ctypes.c_uint32()
     if _user32.GetDisplayConfigBufferSizes(_ACTIVE_PATHS, ctypes.byref(paths), ctypes.byref(modes)) != 0:
         return None
@@ -53,7 +54,7 @@ def find(gdi_name):
     return None
 
 
-_GET_ADVANCED_COLOR_INFO_2 = 15      # Windows 11 24H2+: HDR ile SDR renk yönetimini (ACM) ayırır
+_GET_ADVANCED_COLOR_INFO_2 = 15      # Windows 11 24H2+: separates HDR from SDR colour management (ACM)
 
 
 def _info2(target):
@@ -62,8 +63,8 @@ def _info2(target):
 
 
 def supported(target):
-    """Ekran gerçek HDR destekliyor mu. Eski sorgu SDR panellerde de 'gelişmiş renk' (ACM) için evet
-    diyebildiğinden yeni sorgudaki highDynamicRangeSupported biti esas alınır."""
+    """Does the display support real HDR? The old query can say yes on SDR panels too ('advanced colour'
+    for ACM), so the highDynamicRangeSupported bit of the new query is used."""
     flags = _info2(target)
     if flags is not None:
         return bool(flags & 0x10)
@@ -72,10 +73,10 @@ def supported(target):
 
 
 def set_on(target, on):
-    """HDR'yi açar/kapatır (Ayarlar > Ekran > HDR'yi kullan). Başarılıysa True.
+    """Turns HDR on or off (Settings > Display > Use HDR). True on success.
 
-    Windows 11 24H2+ HDR için ayrı bir çağrı (SET_HDR_STATE, 16) kullanıyor; olmazsa eski
-    SET_ADVANCED_COLOR_STATE (10) denenir. İkisinin de paketi aynı: hedef kimliği + 1 bitlik değer.
+    Windows 11 24H2+ uses a separate call for HDR (SET_HDR_STATE, 16); otherwise the old
+    SET_ADVANCED_COLOR_STATE (10) is tried. Both take the same packet: target id + a 1-bit value.
     """
     for kind in (16, 10):
         packet = struct.pack("<II", kind, 24) + target + struct.pack("<I", 1 if on else 0)
@@ -85,7 +86,7 @@ def set_on(target, on):
 
 
 def acm_supported(target):
-    """Otomatik renk yönetimi (ACM, SDR ekranda geniş renk) destekleniyor mu (24H2+)."""
+    """Is auto colour management (ACM, wide colour on an SDR screen) supported (24H2+)?"""
     flags = _info2(target)
     return bool(flags is not None and flags & 0x40)                           # wideColorSupported
 
@@ -96,7 +97,7 @@ def acm_on(target):
 
 
 def set_acm(target, on):
-    """Ayarlar > Ekran > 'Otomatik renk yönetimi' (SET_WCG_STATE, 17). Başarılıysa True."""
+    """Settings > Display > 'Automatically manage color for apps' (SET_WCG_STATE, 17). True on success."""
     packet = struct.pack("<II", 17, 24) + target + struct.pack("<I", 1 if on else 0)
     return _user32.DisplayConfigSetDeviceInfo(ctypes.create_string_buffer(packet, 24)) == 0
 
@@ -110,7 +111,7 @@ def is_on(target):
 
 
 def get_sdr(target):
-    """SDR içerik parlaklığı 0-100 (Ayarlar'daki kaydırıcıyla aynı ölçek) ya da None."""
+    """SDR content brightness 0-100 (same scale as the slider in Settings) or None."""
     reply = _query(_GET_SDR_WHITE_LEVEL, 24, target)
     if not reply:
         return None
@@ -119,7 +120,7 @@ def get_sdr(target):
 
 
 def set_sdr(target, value):
-    """SDR içerik parlaklığını 0-100 ölçeğinde ayarlar. Başarılıysa True."""
+    """Sets SDR content brightness on a 0-100 scale. True on success."""
     level = _LEVEL_MIN + _LEVEL_STEP * max(0, min(100, int(value)))
     packet = struct.pack("<II", _SET_SDR_WHITE_LEVEL, 28) + target + struct.pack("<IB3x", level, 1)
     return _user32.DisplayConfigSetDeviceInfo(ctypes.create_string_buffer(packet, 28)) == 0

@@ -1,11 +1,11 @@
-"""Arayüz: monitörün OSD menüsünün masaüstü karşılığı + kısayol bildirimi (toast).
+"""Interface: a desktop version of the monitor's OSD menu + the hotkey notification (toast).
 
-Düzen: solda monitör menüsündeki sırayla menüler (Oyun, Görüntü, Ekran, ...), sağda seçili menünün
-ayarları gruplanmış bir kart içinde satır satır. Sadece monitörde çalıştığı bilinen ayarlar kontrol
-olarak çizilir; menüde olup DDC/CI karşılığı bilinmeyenler sayfanın altında adıyla listelenir.
+Layout: on the left the pages in the order of the monitor's menu (Gaming, Picture, Display, ...), on the
+right the selected page's settings, one per row inside a card. Only settings known to work on the
+monitor are drawn as controls.
 
-Görsel: Tk'nın kendi tuvali kenar yumuşatma yapmadığı için yuvarlak şekiller (kaydırıcı, düğmeler,
-kartlar, simgeler) Pillow ile 4 kat büyük çizilip küçültülerek üretilir ve önbelleğe alınır.
+Look: Tk's canvas does no anti-aliasing, so round shapes (slider, buttons, cards, icons) are drawn
+4 times larger with Pillow, scaled down and cached.
 """
 
 import ctypes
@@ -16,13 +16,16 @@ from tkinter import font as tkfont
 
 from PIL import Image, ImageDraw, ImageFilter, ImageTk
 
-# ---- palet -------------------------------------------------------------------
-CHROME = "#0F1013"        # başlık çubuğu + kenar çubuğu
-BG = "#17181C"            # içerik alanı
-SURFACE = "#1F2126"       # ayar kartı
-SURFACE_HI = "#2A2D33"    # kart üstündeki düğme
+import i18n
+from i18n import t
+
+# ---- palette -----------------------------------------------------------------
+CHROME = "#0F1013"        # title bar + sidebar
+BG = "#17181C"            # content area
+SURFACE = "#1F2126"       # settings card
+SURFACE_HI = "#2A2D33"    # button on a card
 HOVER = "#353940"
-LINE = "#2B2E34"          # kart içi ayırıcı
+LINE = "#2B2E34"          # divider inside a card
 NAV_ACTIVE = "#1F2126"
 NAV_HOVER = "#191A1E"
 TEXT = "#F2F2EF"
@@ -43,7 +46,7 @@ INFO_TEXT = "#FFC780"
 MISSING_BG = "#1B1C20"
 CLOSE_HOVER = "#C42B1C"
 
-# kaydırıcı dolgusu: (sol renk, sağ renk) — iz boyunca degrade
+# slider fill: (left colour, right colour) — gradient along the track
 SLIDER_COLORS = {
     "brightness": (AMBER_HOT, "#FFBE55"),
     "contrast": ("#7E838C", "#EDEDE9"),
@@ -53,19 +56,19 @@ SLIDER_COLORS = {
     "blue": ("#2E6BDB", "#82B6FF"),
 }
 
-# menü adı -> simge
+# page key -> icon
 PAGE_ICONS = {
-    "Hızlı": "bolt", "Oyun": "gamepad", "Görüntü": "image", "Ekran": "display",
-    "Oyun Asistanı": "crosshair", "Sistem": "sliders", "Dil": "globe", "Sıfırla": "reset",
+    "quick": "bolt", "gaming": "gamepad", "picture": "image", "display": "display",
+    "game_assist": "crosshair", "system": "sliders", "language": "globe", "reset": "reset",
 }
 
-SS = 4          # süper örnekleme katsayısı (kenar yumuşatma)
+SS = 4          # supersampling factor (anti-aliasing)
 
 AUDIO_KEYS = {"volume", "mute"}
 
 
 def spaced(text):
-    """Küçük büyük-harf etiketler için harf aralığı (Tk'da letter-spacing yok)."""
+    """Letter spacing for small capital labels (Tk has no letter-spacing)."""
     return " ".join(text)
 
 
@@ -73,7 +76,8 @@ _KEEP_UPPER = {"OSD", "HDR", "DDC/CI", "RGB", "VRR", "LED", "AI", "OFF", "ON"}
 
 
 def nice_label(text, english=False):
-    """'GİRİŞ KAYNAĞI' -> 'Giriş kaynağı' (Türkçe büyük/küçük harf kurallarıyla); kısaltmalar korunur."""
+    """'INPUT SOURCE' -> 'Input source'; with english=False the Turkish rules for dotted and dotless i
+    are used ('GİRİŞ KAYNAĞI' -> 'Giriş kaynağı'). Abbreviations are kept."""
     words = []
     for index, word in enumerate(text.split(" ")):
         if word in _KEEP_UPPER:
@@ -117,7 +121,7 @@ def make_fonts(root):
 
 
 def _linux_fonts(have):
-    """Ubuntu'daki yazı tipleriyle aynı ölçek. Tk'da yarı kalın yok: 'Medium' ailesi varsa o, yoksa kalın."""
+    """Same scale with Ubuntu's fonts. Tk has no semibold: the 'Medium' family if there is one, else bold."""
     base = next((n for n in ("Ubuntu Sans", "Ubuntu", "Cantarell", "Noto Sans", "DejaVu Sans") if n in have),
                 "TkDefaultFont")
     medium = next((n for n in ("Ubuntu Sans Medium", "Ubuntu Medium", "Cantarell Medium") if n in have), None)
@@ -148,7 +152,7 @@ def _font(spec):
     return _font_cache[spec]
 
 
-# ---- Pillow ile çizim ------------------------------------------------------------
+# ---- drawing with Pillow ----------------------------------------------------------
 def _rgb(color):
     return tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
 
@@ -173,7 +177,7 @@ def _cached(key, build):
 
 
 def pill(width, height, radius, fill, bg, outline=None, line=1.0, gradient=None):
-    """Kenarları yumuşatılmış yuvarlak dikdörtgen (PhotoImage, önbellekli)."""
+    """Anti-aliased rounded rectangle (PhotoImage, cached)."""
     width, height = max(1, int(width)), max(1, int(height))
 
     def build():
@@ -197,7 +201,7 @@ def pill(width, height, radius, fill, bg, outline=None, line=1.0, gradient=None)
 
 
 def cap(width, radius, fill, bg, top):
-    """Kartın üst ya da alt yuvarlak kenarı (sabit genişlikte kartlar için)."""
+    """The round top or bottom edge of a card (for fixed-width cards)."""
     width, radius = int(width), max(2, int(radius))
 
     def build():
@@ -212,7 +216,7 @@ def cap(width, radius, fill, bg, top):
 
 
 def corner(radius, outer, inner):
-    """İçerik alanının sol üst yuvarlak köşesi."""
+    """The round top-left corner of the content area."""
     radius = max(2, int(radius))
 
     def build():
@@ -224,7 +228,7 @@ def corner(radius, outer, inner):
 
 
 def _draw_icon(draw, name, n, w, color):
-    """n: tuval kenarı (süper örneklenmiş), w: çizgi kalınlığı. Simgeler 24'lük ızgarada tasarlandı."""
+    """n: canvas side (supersampled), w: stroke width. The icons are designed on a 24 grid."""
     u = n / 24.0
 
     def p(*xy):
@@ -232,7 +236,7 @@ def _draw_icon(draw, name, n, w, color):
 
     def line(*xy):
         draw.line(p(*xy), fill=color, width=w, joint="curve")
-        for x, y in ((xy[0], xy[1]), (xy[-2], xy[-1])):          # yuvarlak uçlar
+        for x, y in ((xy[0], xy[1]), (xy[-2], xy[-1])):          # round caps
             r = w / 2
             draw.ellipse([x * u - r, y * u - r, x * u + r, y * u + r], fill=color)
 
@@ -308,7 +312,7 @@ def _draw_icon(draw, name, n, w, color):
 
 
 def icon(name, size, color, bg, stroke=1.7):
-    """size piksel kare simge; stroke: 24'lük ızgarada çizgi kalınlığı."""
+    """Square icon of size pixels; stroke: stroke width on the 24 grid."""
     size = max(8, int(size))
 
     def build():
@@ -320,12 +324,12 @@ def icon(name, size, color, bg, stroke=1.7):
     return _cached(("icon", name, size, color, bg, stroke), build)
 
 
-_glyph = icon      # Panel'in "icon" parametresi bu adı gölgelediği için
+_glyph = icon      # because Panel's "icon" parameter shadows this name
 
 
 
 
-# ---- Win32 yardımcıları --------------------------------------------------------
+# ---- Win32 helpers -------------------------------------------------------------
 if sys.platform == "win32":
     _user32 = ctypes.WinDLL("user32", use_last_error=True)
     _user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
@@ -365,7 +369,7 @@ if sys.platform == "win32":
 
 
     def _round_corners(window, border=0x00383430):
-        """Windows 11: yuvarlak köşe + ince kenarlık. Eski sürümlerde sessizce atlanır."""
+        """Windows 11: round corners + thin border. Silently skipped on older versions."""
         try:
             dwm = ctypes.WinDLL("dwmapi")
             hwnd = _hwnd(window)
@@ -378,21 +382,21 @@ if sys.platform == "win32":
 
 
     def _no_activate(window):
-        """Pencere gösterildiğinde odağı çalmasın (toast için)."""
+        """Do not steal focus when the window is shown (for the toast)."""
         hwnd = _hwnd(window)
         style = _user32.GetWindowLongPtrW(hwnd, -20)                      # GWL_EXSTYLE
         _user32.SetWindowLongPtrW(hwnd, -20, style | 0x08000000 | 0x80)   # NOACTIVATE | TOOLWINDOW
 
 
     def _app_window(window):
-        """Kenarlıksız pencere görev çubuğunda da görünsün (küçültülebilmesi için)."""
+        """Show the borderless window on the taskbar too (so it can be minimised)."""
         hwnd = _hwnd(window)
         style = _user32.GetWindowLongPtrW(hwnd, -20)                          # GWL_EXSTYLE
         _user32.SetWindowLongPtrW(hwnd, -20, (style & ~0x80) | 0x00040000)    # -TOOLWINDOW +APPWINDOW
 
 
     def _set_icon(window, path):
-        """Görev çubuğu düğmesinin simgesi (.ico dosyasından)."""
+        """Icon of the taskbar button (from the .ico file)."""
         hwnd = _hwnd(window)
         for which, size in ((0, 16), (1, 32)):                               # ICON_SMALL, ICON_BIG
             handle = _user32.LoadImageW(None, path, 1, size, size, 0x10)     # IMAGE_ICON, LR_LOADFROMFILE
@@ -401,7 +405,7 @@ if sys.platform == "win32":
 
 
     def work_area(x, y):
-        """(sol, üst, sağ, alt): (x, y) noktasını içeren ekranın görev çubuğu hariç alanı."""
+        """(left, top, right, bottom): work area (without the taskbar) of the screen containing point (x, y)."""
         info = _MONITORINFO()
         info.cbSize = ctypes.sizeof(_MONITORINFO)
         monitor = _user32.MonitorFromPoint(wintypes.POINT(x, y), 2)       # MONITOR_DEFAULTTONEAREST
@@ -419,9 +423,9 @@ if sys.platform == "win32":
         _user32.ShowWindow(_hwnd(window), 9)       # SW_RESTORE
 
 else:
-    # ---- Linux (X11 / XWayland) karşılıkları -------------------------------------------------
-    # Kenarlıksız (overrideredirect) pencereyi pencere yöneticisi küçültemez; küçült = gizle
-    # (tray ya da uygulama simgesi yeniden açar). Yuvarlak köşe / görev çubuğu stili Windows'a özgü.
+    # ---- Linux (X11 / XWayland) counterparts -------------------------------------------------
+    # The window manager cannot minimise a borderless (overrideredirect) window; minimise = hide
+    # (the tray or the app icon opens it again). Round corners / taskbar style are Windows-only.
     def _round_corners(window, border=0):
         pass
 
@@ -432,12 +436,12 @@ else:
         pass
 
     def _set_icon(window, path):
-        """Pencere simgesi (.ico / .png dosyasından, Pillow ile)."""
+        """Window icon (from the .ico / .png file, through Pillow)."""
         try:
             image = ImageTk.PhotoImage(Image.open(path).convert("RGBA").resize((64, 64)))
         except OSError:
             return
-        window._icon_photo = image                 # çöp toplayıcı silmesin
+        window._icon_photo = image                 # keep it from the garbage collector
         window.iconphoto(False, image)
 
     def _is_minimized(window):
@@ -450,7 +454,7 @@ else:
         window.deiconify()
 
     def work_area(x, y):
-        """(sol, üst, sağ, alt): (x, y) noktasını içeren ekran (GNOME'da Mutter'dan; yoksa tüm ekran)."""
+        """(left, top, right, bottom): the screen containing point (x, y) (from Mutter on GNOME; else the whole screen)."""
         root = tk._default_root
         whole = (0, 0, root.winfo_screenwidth(), root.winfo_screenheight()) if root else (0, 0, 1920, 1080)
         try:
@@ -464,17 +468,17 @@ else:
         for lm in current.logical:
             width, height = current.logical_size(lm)
             rects.append((lm.x, lm.y, lm.x + width, lm.y + height, lm.primary))
-        # (0, 0) Windows'ta her zaman birincil ekranın köşesi; burada da birincil ekran sayılır.
+        # (0, 0) is always the primary screen's corner on Windows; here it also means the primary screen.
         inside = [r for r in rects if r[4]] if (x, y) == (0, 0) else \
             [r for r in rects if r[0] <= x < r[2] and r[1] <= y < r[3]]
         left, top, right, bottom, _ = (inside or [r for r in rects if r[4]] or rects)[0]
-        return left, top + round(32 * root.winfo_fpixels("1i") / 96.0 if root else 32), right, bottom   # üst çubuk
+        return left, top + round(32 * root.winfo_fpixels("1i") / 96.0 if root else 32), right, bottom   # top bar
 
 
-# ---- bileşenler ------------------------------------------------------------------
+# ---- widgets -------------------------------------------------------------------
 class Slider(tk.Canvas):
-    """Yatay kaydırıcı: yuvarlak iz, degrade dolgu, gölgeli yuvarlak tutamak.
-    Sürükle, tekerlek, ok tuşları."""
+    """Horizontal slider: round track, gradient fill, round handle with a shadow.
+    Drag, mouse wheel, arrow keys."""
 
     def __init__(self, master, scale, width, color, minimum=0, maximum=100, command=None, bg=BG):
         self._s = scale
@@ -498,7 +502,7 @@ class Slider(tk.Canvas):
             self.bind("<B1-Motion>", self._drag)
             self.bind("<ButtonRelease-1>", self._release)
             self.bind("<MouseWheel>", lambda e: self._user_set(self._value + (wheel if e.delta > 0 else -wheel)))
-            if sys.platform != "win32":            # X11: tekerlek = 4. / 5. düğme
+            if sys.platform != "win32":            # X11: wheel = buttons 4 / 5
                 self.bind("<Button-4>", lambda e: self._user_set(self._value + wheel))
                 self.bind("<Button-5>", lambda e: self._user_set(self._value - wheel))
             for key, delta in (("<Left>", -1), ("<Down>", -1), ("<Right>", 1), ("<Up>", 1),
@@ -552,7 +556,7 @@ class Slider(tk.Canvas):
             self._command(value)
 
     def _draw(self):
-        s, k = self._s, 3                                   # 3x örnekleme: sürüklerken hızlı kalsın
+        s, k = self._s, 3                                   # 3x sampling: stays fast while dragging
         width, height = self._sw, self._sh
         big = Image.new("RGBA", (width * k, height * k), _rgb(self._bg) + (255,))
         draw = ImageDraw.Draw(big)
@@ -573,7 +577,7 @@ class Slider(tk.Canvas):
         if self._enabled:
             active = self._hover or self.dragging
             radius = (8.5 if active else 7.5) * s
-            if self._focused or self.dragging:              # odak halkası: dolgunun renginde yarı saydam
+            if self._focused or self.dragging:              # focus ring: half-transparent in the fill colour
                 ring = Image.new("RGBA", big.size, (0, 0, 0, 0))
                 r2 = radius + 4.5 * s
                 ImageDraw.Draw(ring).ellipse([(x - r2) * k, (mid - r2) * k, (x + r2) * k, (mid + r2) * k],
@@ -593,7 +597,7 @@ class Slider(tk.Canvas):
 
 
 class Chip(tk.Label):
-    """Yuvarlak seçim düğmesi. Etkin olan kehribar degrade ile dolar; onay bekleyen kehribar çerçeveli."""
+    """Round choice button. The active one fills with an amber gradient; one waiting for confirmation has an amber outline."""
 
     def __init__(self, master, text, font, scale, command, padx=14, pady=7, bg=SURFACE):
         super().__init__(master, bd=0, padx=0, pady=0, compound="center", bg=bg, takefocus=1,
@@ -602,7 +606,7 @@ class Chip(tk.Label):
         self.active = False
         self.armed = False
         self.enabled = True
-        self.unavailable = False       # tıklanabilir ama şu an kullanılamaz (ör. bağlantının sınırı): sönük
+        self.unavailable = False       # clickable but not usable right now (e.g. a limit of the connection): dimmed
         self._hover = False
         self._focused = False
         self._painted = None
@@ -653,9 +657,9 @@ class Chip(tk.Label):
         self.configure(image=image, text=text, fg=fg, cursor=cursor)
 
 
-# ---- ekran düzeni görselleri (Sadece monitör / Genişlet / Yansıt) ------------------------------
+# ---- screen layout pictures (PC screen only / Duplicate / Extend / Second screen only) ----------
 def _gnome_wallpapers():
-    """GNOME'un arka plan resmi yolları (koyu temada önce picture-uri-dark). .xml slayt gösterileri atlanır."""
+    """Paths of GNOME's background picture (picture-uri-dark first in a dark theme). .xml slideshows are skipped."""
     try:
         from gi.repository import Gio
         source = Gio.SettingsSchemaSource.get_default()
@@ -680,7 +684,7 @@ def _gnome_wallpapers():
 
 
 def _wallpaper():
-    """Masaüstünün şu anki arka plan resmi (PIL, RGB) ya da None. Windows'un kendi kopyası önce denenir."""
+    """The desktop's current background picture (PIL, RGB) or None. Windows' own copy is tried first."""
     import os
     if sys.platform == "win32":
         import winreg
@@ -710,9 +714,9 @@ def _wallpaper():
 
 
 def _cover(image, width, height):
-    """Resmi en-boy oranını bozmadan (width, height) kutusunu dolduracak şekilde kırpıp ölçekler."""
+    """Crops and scales the picture to fill the (width, height) box without distorting it."""
     width, height = max(1, int(width)), max(1, int(height))
-    if image is None:                                  # duvar kağıdı yoksa: sıcak bir degrade
+    if image is None:                                  # no wallpaper: a warm gradient
         return _hgrad(width, height, "#2B3A55", "#B5653A")
     scale = max(width / image.width, height / image.height)
     resized = image.resize((max(width, round(image.width * scale)), max(height, round(image.height * scale))),
@@ -722,30 +726,30 @@ def _cover(image, width, height):
 
 
 def projection_art(kind, width, height):
-    """Kullanıcının masası: solda yükseltici üstünde dizüstü, sağda monitör (RGBA, saydam zemin).
-    kind: internal (sadece bilgisayar ekranı) | clone (yinele) | extend (uzat) | external (sadece ikinci ekran)."""
+    """The user's desk: laptop on a stand on the left, monitor on the right (RGBA, transparent background).
+    kind: internal (PC screen only) | clone (duplicate) | extend | external (second screen only)."""
     wall = _wallpaper()
     k = SS
     W, H = int(width) * k, int(height) * k
     art = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(art)
     frame, bezel = _rgb("#4A4F58"), max(2, round(0.02 * W))
-    riser_color = _rgb("#9AA0AA")                         # gümüş alüminyum stand
-    # sağda monitör (16:9) + ayak
+    riser_color = _rgb("#9AA0AA")                         # silver aluminium stand
+    # monitor on the right (16:9) + foot
     mw = round(W * 0.56)
     mh = round(mw * 9 / 16)
     mx, my = W - mw - round(W * 0.03), round(H * 0.06)
-    floor = my + mh + round(H * 0.15)                    # masanın yüzeyi (ayağın oturduğu çizgi)
-    # solda dizüstü: ekran + klavye gövdesi, yükselticinin üstünde
+    floor = my + mh + round(H * 0.15)                    # desk surface (the line the foot stands on)
+    # laptop on the left: screen + keyboard body, on the stand
     lw = round(W * 0.29)
     lh = round(lw * 9 / 16)
     lx = round(W * 0.05)
-    # katlanır laptop standı (önden, hafif perspektif): klavye arkası yüksek, önü alçak eğik tablada;
-    # altında iki yanda masaya inen Z biçimli kollar, altı açık (fanlar hava alır).
-    hinge = floor - round(H * 0.30)                      # klavyenin arka kenarı = ekran menteşesi
-    depth = round(H * 0.13)                              # klavyenin öne doğru görünen derinliği
+    # folding laptop stand (front view, slight perspective): keyboard high at the back, low at the front on
+    # a tilted tray; below it, Z-shaped arms down to the desk on both sides, open underneath (for airflow).
+    hinge = floor - round(H * 0.30)                      # back edge of the keyboard = screen hinge
+    depth = round(H * 0.13)                              # visible depth of the keyboard towards the front
     front = hinge + depth
-    spread = round(W * 0.025)                            # perspektif: ön kenar arkadan geniş
+    spread = round(W * 0.025)                            # perspective: the front edge is wider than the back
     ly = hinge - bezel - lh
     screens = {"monitor": (mx, my, mw, mh), "laptop": (lx, ly, lw, lh)}
 
@@ -756,7 +760,7 @@ def projection_art(kind, width, height):
         ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=bezel, fill=255)
         art.paste(content, (x, y), mask)
 
-    # ayak ve klavye (ekranlardan önce çizilir)
+    # foot and keyboard (drawn before the screens)
     neck = max(2, round(W * 0.018))
     draw.rectangle([mx + mw // 2 - neck, my + mh, mx + mw // 2 + neck, my + mh + round(H * 0.12)], fill=frame)
     draw.rounded_rectangle([mx + mw // 2 - round(mw * 0.2), my + mh + round(H * 0.11),
@@ -768,15 +772,15 @@ def projection_art(kind, width, height):
         for x, y in (points[0], points[-1]):
             draw.ellipse([x - leg / 2, y - leg / 2, x + leg / 2, y + leg / 2], fill=riser_color)
 
-    # stand kolları (klavyenin arkasında kalacak kısımlar önce çizilir)
+    # stand arms (the parts behind the keyboard are drawn first)
     for side in (-1, 1):
-        xs = lx + lw / 2 + side * lw * 0.40              # kolun klavye altındaki yeri
+        xs = lx + lw / 2 + side * lw * 0.40              # where the arm sits under the keyboard
         knee = (xs + side * W * 0.035, floor - H * 0.13)
         foot = (xs + side * W * 0.010, floor - leg / 2)
-        bar([(xs, hinge + leg), knee, foot])             # arka destek: menteşe altından dizden masaya (Z)
-        bar([(xs - side * W * 0.02, front + leg), knee])  # ön tutucu koldan dize
+        bar([(xs, hinge + leg), knee, foot])             # back support: from under the hinge, via the knee, to the desk (Z)
+        bar([(xs - side * W * 0.02, front + leg), knee])  # from the front holder arm to the knee
         bar([(foot[0] - W * 0.035, foot[1]), (foot[0] + W * 0.035, foot[1])])   # masadaki ayak
-    # klavye gövdesi: arkası menteşede, önü aşağıda ve geniş; içinde klavye alanı
+    # keyboard body: back at the hinge, front lower and wider; the key area inside
     body = [(lx - bezel, hinge), (lx + lw + bezel, hinge),
             (lx + lw + bezel + spread, front), (lx - bezel - spread, front)]
     draw.polygon(body, fill=_rgb("#5C626C"))
@@ -784,38 +788,38 @@ def projection_art(kind, width, height):
     draw.polygon([(lx + inset, hinge + inset * 0.6), (lx + lw - inset, hinge + inset * 0.6),
                   (lx + lw - inset + spread * 0.6, front - depth * 0.35),
                   (lx + inset - spread * 0.6, front - depth * 0.35)], fill=_rgb("#2B2E34"))
-    # ön tutucu dudak
+    # front holder lip
     draw.rounded_rectangle([lx - bezel - spread, front, lx + lw + bezel + spread, front + leg],
                            radius=leg / 2, fill=riser_color)
 
     def dark(w, h):
         return Image.new("RGB", (w, h), (9, 10, 12))
 
-    if kind == "extend":                                # tek masaüstü: soldan (dizüstü) sağa (monitör) yayılır
+    if kind == "extend":                                # one desktop spread from left (laptop) to right (monitor)
         wide = _cover(wall, lw + mw, mh)
         screen("laptop", wide.crop((0, 0, lw, mh)).resize((lw, lh), Image.LANCZOS))
         screen("monitor", wide.crop((lw, 0, lw + mw, mh)))
-    elif kind == "clone":                               # iki ekranda aynı görüntü
+    elif kind == "clone":                               # the same picture on both screens
         screen("laptop", _cover(wall, lw, lh))
         screen("monitor", _cover(wall, mw, mh))
-    elif kind == "internal":                            # sadece bilgisayar ekranı: monitör kapalı
+    elif kind == "internal":                            # PC screen only: monitor off
         screen("laptop", _cover(wall, lw, lh))
         screen("monitor", dark(mw, mh))
-    else:                                               # sadece ikinci ekran: dizüstü kapalı
+    else:                                               # second screen only: laptop off
         screen("laptop", dark(lw, lh))
         screen("monitor", _cover(wall, mw, mh))
     return art.resize((int(width), int(height)), Image.LANCZOS)
 
 
 class ProjectionCard(tk.Canvas):
-    """Ekran düzeni seçeneği: duvar kağıdıyla çizilmiş küçük görsel + ad. Chip ile aynı arayüz
-    (text, active, armed, enabled, write/read, _command, paint) — panel ikisine aynı davranır."""
+    """Screen layout option: a small picture drawn with the wallpaper + its name. Same interface as Chip
+    (text, active, armed, enabled, write/read, _command, paint) — the panel treats both the same."""
 
     def __init__(self, master, text, kind, font, scale, command, width, bg=SURFACE):
         self._s = scale
         self._cw = int(width)
         self._art_h = round(self._cw * 0.6)
-        self._ch = self._art_h + 2 * _font(font).metrics("linespace") + round(16 * scale)   # ad 2 satıra sığar
+        self._ch = self._art_h + 2 * _font(font).metrics("linespace") + round(16 * scale)   # the name fits on 2 lines
         super().__init__(master, width=self._cw, height=self._ch, bg=bg, bd=0, highlightthickness=0,
                          takefocus=1, cursor="hand2")
         self.text = text
@@ -871,10 +875,10 @@ class ProjectionCard(tk.Canvas):
 
 
 class Stepper(tk.Canvas):
-    """Çok seçenekli ayar için tek satırlık seçici:  ‹ değer ›  (ok, tekerlek ya da sol/sağ tuşu)."""
+    """One-line picker for a setting with many options:  ‹ value ›  (arrows, wheel or left/right keys)."""
 
     def __init__(self, master, options, font, scale, command, bg=SURFACE):
-        """options: (etiket, yazılacak değer, okunan değer); command(seçenek)"""
+        """options: (label, value to write, value read back); command(option)"""
         f = _font(font)
         self._s = scale
         self._arrow_w = round(36 * scale)
@@ -889,13 +893,13 @@ class Stepper(tk.Canvas):
         self._index = None
         self._enabled = True
         self._text = "–"
-        self._zone = None             # fare hangi okun üstünde: -1 / 1 / 0 (orta) / None
+        self._zone = None             # which arrow the mouse is over: -1 / 1 / 0 (middle) / None
         self._focused = False
         self.bind("<Button-1>", self._click)
         self.bind("<Motion>", self._motion)
         self.bind("<Leave>", lambda e: self._set_zone(None))
         self.bind("<MouseWheel>", lambda e: self._step(-1 if e.delta > 0 else 1))
-        if sys.platform != "win32":                # X11: tekerlek = 4. / 5. düğme
+        if sys.platform != "win32":                # X11: wheel = buttons 4 / 5
             self.bind("<Button-4>", lambda e: self._step(-1))
             self.bind("<Button-5>", lambda e: self._step(1))
         self.bind("<FocusIn>", lambda e: self._set_focus(True))
@@ -905,7 +909,7 @@ class Stepper(tk.Canvas):
         self._draw()
 
     def show(self, current, enabled):
-        """current: monitörden okunan değer. Listede yoksa ham değer soru işaretiyle gösterilir."""
+        """current: the value read from the monitor. If it is not in the list, the raw value is shown with a question mark."""
         self._enabled = enabled
         self._index = next((i for i, option in enumerate(self._choices) if option[2] == current), None)
         if not enabled:
@@ -968,10 +972,10 @@ class Stepper(tk.Canvas):
 
 
 class _MenuItem(tk.Canvas):
-    """Kenar çubuğundaki menü: simge + Türkçe ad + monitör menüsündeki adı.
-    Seçiliyse yuvarlak zemin, solda kehribar gösterge ve kehribar simge."""
+    """Page entry in the sidebar: icon + name + its name in the monitor's menu.
+    When selected: round background, an amber marker on the left and an amber icon."""
 
-    def __init__(self, master, name, osd, fonts, scale, command, width):
+    def __init__(self, master, key, name, osd, fonts, scale, command, width):
         self._s = scale
         self._cw = int(width)
         self._ch = round(50 * scale)
@@ -983,7 +987,7 @@ class _MenuItem(tk.Canvas):
         self._caption_text = name
         self._osd = osd
         self._fonts = fonts
-        self._icon = PAGE_ICONS.get(name, "sliders")
+        self._icon = PAGE_ICONS.get(key, "sliders")
         self._painted = None
         self.bind("<Button-1>", lambda e: command())
         self.bind("<Enter>", lambda e: self._set("_hover", True))
@@ -1025,7 +1029,7 @@ class _MenuItem(tk.Canvas):
 
 
 class _GlyphButton(tk.Label):
-    """Başlık çubuğundaki küçült / kapat düğmesi (Windows 11 ölçülerinde)."""
+    """Minimise / close button in the title bar (Windows 11 sizes)."""
 
     def __init__(self, master, name, scale, command, hover_bg):
         self._caption_text = name
@@ -1044,7 +1048,7 @@ class _GlyphButton(tk.Label):
 
 
 class _StatusPills(tk.Canvas):
-    """Başlıktaki durum: ● Bağlı · DDC/CI   [HDR]"""
+    """Status in the title: ● Connected · DDC/CI   [HDR]"""
 
     def __init__(self, master, fonts, scale):
         self._s = scale
@@ -1060,13 +1064,13 @@ class _StatusPills(tk.Canvas):
         s, f = self._s, _font(self._fontspec)
         self.delete("all")
         self._images = []
-        text = status or ("Bağlı" if connected else "Bağlantı yok")
+        text = status or (t("Connected") if connected else t("Not connected"))
         dot_x, pad = round(12 * s), round(11 * s)
         width = dot_x + round(10 * s) + f.measure(text) + pad
         self._images.append(pill(width, self._ch, self._ch / 2, SURFACE, CHROME))
         self.create_image(0, 0, anchor="nw", image=self._images[-1])
         dot = round(7 * s)
-        dim = bool(status) and "kapalı" in status.lower()           # ör. dizüstü ekranı kapalı: hata değil
+        dim = status == t("Screen off")           # e.g. the laptop screen is off: not an error
         self._images.append(pill(dot, dot, dot / 2, MUTED if dim else (GREEN if connected else RED), SURFACE))
         self.create_image(dot_x, self._ch / 2, image=self._images[-1])
         self.create_text(dot_x + round(10 * s), self._ch / 2, text=text, anchor="w", font=self._fontspec,
@@ -1083,11 +1087,11 @@ class _StatusPills(tk.Canvas):
 
 
 class _Switcher(tk.Canvas):
-    """Başlıktaki ekran seçici: [ G27Q20 | Dizüstü ]. Seçili olan dolu, diğerleri sönük."""
+    """Screen switcher in the title: [ G27Q20 | Laptop ]. The selected one is filled, the others dimmed."""
 
     def __init__(self, master, items, current, fonts, scale, command):
         self._s = scale
-        self._items = items                  # [(anahtar, etiket)]
+        self._items = items                  # [(key, label)]
         self._current = current
         self._command = command
         self._hover = None
@@ -1145,7 +1149,7 @@ class _Switcher(tk.Canvas):
 
 
 class Panel(tk.Toplevel):
-    """Ana pencere: kenarlıksız, başlık çubuğundan sürüklenir, görev çubuğuna küçültülebilir."""
+    """Main window: borderless, dragged by the title bar, can be minimised to the taskbar."""
 
     def __init__(self, root, cfg, pages, fonts, scale, actions, hint, warning=None, icon=None,
                  monitors=None, current=None, refresh=None, profiles=True, title=None, hdr_control=None,
@@ -1153,19 +1157,19 @@ class Panel(tk.Toplevel):
         """pages: controls.pages(cfg)
         actions: set_feature(key, value), set_choice(key, write, read), apply_profile(index), retry(),
                  switch_monitor(anahtar)
-        monitors: [(anahtar, etiket)] — birden fazlaysa başlıkta ekran seçici çıkar; current: seçili olan
-        refresh: controls.refresh_control(...) ya da None; profiles: profil satırı gösterilsin mi
-        title: başlık (verilmezse config'deki ad / monitörün adı)
+        monitors: [(key, label)] — with more than one, a screen switcher appears in the title; current: the selected one
+        refresh: controls.refresh_control(...) or None; profiles: whether to show the profile row
+        title: the title (if not given, the name from config / the monitor's name)
         """
         self._fixed_title = title
         self._show_profiles = profiles
         self._refresh_control = refresh
         self._unavailable_rates = set(unavailable_rates or ())
-        self._hdr_control = hdr_control    # controls.HDR_SWITCH ya da None
+        self._hdr_control = hdr_control    # controls.HDR_SWITCH or None
         self._hdr_hint = None
-        self._info = info                  # ekran modu satırının altındaki panel bilgisi
+        self._info = info                  # panel info under the display mode row
         super().__init__(root, bg=CHROME)
-        # Çalışan ayarı olmayan menüler gösterilmez ("Hızlı" her zaman ilk sırada kalır: profiller orada).
+        # Pages without a working setting are not shown ("Quick" always stays first: the profiles are there).
         pages = [page for index, page in enumerate(pages) if index == 0 or page.controls]
         self.withdraw()
         self.title("MonitorOSD")
@@ -1178,26 +1182,26 @@ class Panel(tk.Toplevel):
         self._warning = warning
         self._armed = None
         self._arm_timer = None
-        self._position = None          # kullanıcı sürüklediyse son konum
+        self._position = None          # last position if the user dragged it
         self._grab = (0, 0)
         self._margin = round(12 * scale)
         self._page = 0
-        self._bars = {}                # key -> [(Slider, değer etiketi)]
-        self._chips = {}               # key -> [Chip]  (chip.read / chip.write değerleri taşır)
+        self._bars = {}                # key -> [(Slider, value label)]
+        self._chips = {}               # key -> [Chip]  (chip.read / chip.write carry the values)
         self._steppers = {}            # key -> [Stepper]
         self._profiles = []
         self._resolution = self._refresh_rate = None
-        self._audio_pages = set()      # sadece ses ayarı olan menüler (monitörden ses çıkmıyorsa gizli)
+        self._audio_pages = set()      # pages with only sound settings (hidden if no sound comes out of the monitor)
         self._audio = True
         px = self._px
-        self._content_w = px(620)      # kart genişliği
-        self._inset = px(20)           # kart iç kenar boşluğu
+        self._content_w = px(620)      # card width
+        self._inset = px(20)           # card inner padding
         self._inner_w = self._content_w - 2 * self._inset
         self._label_w = px(168)
         self._control_w = self._inner_w - self._label_w
         self._radius = px(12)
 
-        # ---- başlık çubuğu --------------------------------------------------------
+        # ---- title bar -------------------------------------------------------------
         bar = tk.Frame(self, bg=CHROME)
         bar.pack(fill="x")
         self._dragables = [bar]
@@ -1214,7 +1218,7 @@ class Panel(tk.Toplevel):
         _GlyphButton(bar, "close", scale, self.hide, CLOSE_HOVER).pack(side="right", anchor="n")
         _GlyphButton(bar, "minimize", scale, self.minimize, SURFACE).pack(side="right", anchor="n")
 
-        # ---- gövde: kenar çubuğu + içerik ------------------------------------------
+        # ---- body: sidebar + content ------------------------------------------------
         body = tk.Frame(self, bg=CHROME)
         body.pack(fill="both", expand=True)
         side_w = px(212)
@@ -1226,11 +1230,11 @@ class Panel(tk.Toplevel):
         nav = tk.Frame(side, bg=CHROME)
         nav.pack(fill="x", padx=px(10), pady=(px(4), 0))
         for index, page in enumerate(pages):
-            item = _MenuItem(nav, page.name, page.osd, fonts, scale, lambda i=index: self.show_page(i),
-                             side_w - px(20))
+            item = _MenuItem(nav, page.key, page.name, _subtitle(page), fonts, scale,
+                             lambda i=index: self.show_page(i), side_w - px(20))
             item.pack(fill="x", pady=(0, px(2)))
             self._menu.append(item)
-        # Kısayol listesi kenar çubuğunda gösterilmiyor (kullanıcı isteği); kısayollar çalışmaya devam eder.
+        # The hotkey list is not shown in the sidebar (user's wish); the hotkeys keep working.
 
         main = tk.Frame(body, bg=BG)
         main.pack(side="left", fill="both", expand=True)
@@ -1247,7 +1251,7 @@ class Panel(tk.Toplevel):
         self._rule = tk.Frame(content, bg=BG, height=px(14), width=self._content_w)
         self._rule.pack(fill="x")
 
-        # bağlantı hatası bandı (sadece bağlantı yokken)
+        # connection error banner (only while not connected)
         self._banner, banner = self._tile(content, ERR_BG)
         top = tk.Frame(banner, bg=ERR_BG)
         top.pack(fill="x", padx=self._inset, pady=(px(4), 0))
@@ -1256,10 +1260,10 @@ class Panel(tk.Toplevel):
         self._banner_text = tk.Label(top, font=fonts["chip"], bg=ERR_BG, fg=ERR_TEXT, justify="left",
                                      anchor="w", wraplength=self._inner_w - px(30))
         self._banner_text.pack(side="left", fill="x", padx=(px(10), 0))
-        Chip(banner, "Yeniden dene", fonts["chip"], scale, actions.retry, bg=ERR_BG).pack(
+        Chip(banner, t("Retry"), fonts["chip"], scale, actions.retry, bg=ERR_BG).pack(
             anchor="w", padx=(self._inset + px(28), 0), pady=(px(10), px(4)))
 
-        # sayfalar üst üste aynı hücrede; seçili olan öne alınır (pencere boyu sabit kalır)
+        # pages stacked in the same cell; the selected one is raised (the window size stays the same)
         self._host = tk.Frame(content, bg=BG)
         self._host.pack(fill="both", expand=True)
         self._host.grid_columnconfigure(0, weight=1)
@@ -1284,7 +1288,7 @@ class Panel(tk.Toplevel):
                 self._profile_row(frame)
             self._pages.append(frame)
 
-        # alt bilgi: onay istekleri, uyarılar
+        # footer: confirmation requests, warnings
         self._footer = tk.Label(content, font=fonts["foot"], bg=BG, fg=MUTED, justify="left", anchor="w",
                                 wraplength=self._content_w)
         self._footer.pack(fill="x", side="bottom", pady=(px(12), 0))
@@ -1322,9 +1326,9 @@ class Panel(tk.Toplevel):
 
         return _cached(("logo", size), build)
 
-    # ---- kart ---------------------------------------------------------------------
+    # ---- card --------------------------------------------------------------------
     def _tile(self, parent, fill=SURFACE):
-        """Yuvarlak köşeli kart: (dış çerçeve, içerik çerçevesi). Dış çerçeveyi çağıran yerleştirir."""
+        """Card with round corners: (outer frame, content frame). The caller places the outer frame."""
         outer = tk.Frame(parent, bg=BG)
         tk.Label(outer, image=cap(self._content_w, self._radius, fill, BG, True), bd=0, bg=BG).pack(fill="x")
         body = tk.Frame(outer, bg=fill)
@@ -1332,7 +1336,7 @@ class Panel(tk.Toplevel):
         tk.Label(outer, image=cap(self._content_w, self._radius, fill, BG, False), bd=0, bg=BG).pack(fill="x")
         return outer, body
 
-    # ---- satır kurucuları --------------------------------------------------------
+    # ---- row builders ------------------------------------------------------------
     def _text(self, parent, text, color, pady, width=None, bg=BG):
         label = tk.Label(parent, text=text, font=self._fonts["foot"], bg=bg, fg=color, justify="left",
                          anchor="w", wraplength=width or self._content_w)
@@ -1340,17 +1344,17 @@ class Panel(tk.Toplevel):
         return label
 
     def _row(self, parent, control):
-        """Bir ayar satırı: solda ad, sağda kontrol; altında (varsa) açıklama."""
+        """One setting row: name on the left, control on the right; the note (if any) below."""
         px = self._px
         row = tk.Frame(parent, bg=SURFACE)
         row.pack(fill="x", padx=self._inset)
         row.grid_columnconfigure(0, minsize=self._label_w)
         row.grid_columnconfigure(1, weight=1)
-        label = nice_label(control.label, english=control.key.startswith("vcp_"))
+        label = nice_label(control.label, english=i18n.LANGUAGE == "en" or control.key.startswith("vcp_"))
         tk.Label(row, text=label, font=self._fonts["label"], bg=SURFACE, fg=TEXT, anchor="w").grid(
             row=0, column=0, sticky="w", pady=px(14))
         if control.key in ("projection", "refresh") and (control.key == "projection" or len(control.options) > 5):
-            # görselli kartlar / çok sayıda hız: adın altında tam genişlikte
+            # picture cards / many rates: full width under the name
             self._chips_for(row, control, self._inner_w).grid(row=1, column=0, columnspan=2, sticky="w",
                                                              pady=(0, px(10)))
             if control.note:
@@ -1388,7 +1392,7 @@ class Panel(tk.Toplevel):
         gap = self._px(8)
         card_w = ((width or self._control_w) - gap * (len(control.options) - 1)) // max(1, len(control.options))
         for index, (label, write, read) in enumerate(control.options):
-            if control.key == "projection":           # ekran düzeni: duvar kağıdıyla çizilmiş görseller
+            if control.key == "projection":           # screen layout: pictures drawn with the wallpaper
                 chip = ProjectionCard(box, label, write, self._fonts["chip"], self._scale, lambda: None, card_w)
                 chip.write, chip.read = write, read
                 chip._command = lambda c=chip, ctl=control: self._on_choice(ctl, c)
@@ -1397,7 +1401,7 @@ class Panel(tk.Toplevel):
                 continue
             chip = Chip(box, label, self._fonts["chip"], self._scale, lambda: None)
             if control.key == "refresh" and write in self._unavailable_rates:
-                chip.unavailable = True               # monitör destekliyor, bu bağlantıda Windows sunmuyor
+                chip.unavailable = True               # the monitor supports it, the OS does not offer it on this connection
                 chip.paint()
             chip.write, chip.read = write, read
             chip._command = lambda c=chip, ctl=control: self._on_choice(ctl, c)
@@ -1417,7 +1421,7 @@ class Panel(tk.Toplevel):
         head = tk.Frame(row, bg=SURFACE)
         head.grid(row=0, column=0, sticky="w", pady=px(14))
         tk.Label(head, image=_glyph("layers", px(18), AMBER, SURFACE), bg=SURFACE, bd=0).pack(side="left")
-        tk.Label(head, text="Profil", font=self._fonts["label"], bg=SURFACE, fg=TEXT, anchor="w").pack(
+        tk.Label(head, text=t("Profile"), font=self._fonts["label"], bg=SURFACE, fg=TEXT, anchor="w").pack(
             side="left", padx=(px(8), 0))
         box = tk.Frame(row, bg=SURFACE)
         box.grid(row=0, column=1, sticky="w")
@@ -1428,7 +1432,7 @@ class Panel(tk.Toplevel):
             self._profiles.append(chip)
 
     def _mode_row(self, parent):
-        """İlk sayfanın üstü: monitörün Windows'taki etkin çözünürlüğü ve yenileme hızı."""
+        """Top of the first page: the screen's current resolution and refresh rate."""
         px = self._px
         outer, card = self._tile(parent)
         outer.pack(fill="x", pady=(0, px(12)))
@@ -1438,7 +1442,7 @@ class Panel(tk.Toplevel):
         head = tk.Frame(row, bg=SURFACE)
         head.grid(row=0, column=0, sticky="w", pady=px(12))
         tk.Label(head, image=_glyph("display", px(18), AMBER, SURFACE), bg=SURFACE, bd=0).pack(side="left")
-        tk.Label(head, text="Ekran modu", font=self._fonts["label"], bg=SURFACE, fg=TEXT, anchor="w").pack(
+        tk.Label(head, text=t("Display mode"), font=self._fonts["label"], bg=SURFACE, fg=TEXT, anchor="w").pack(
             side="left", padx=(px(8), 0))
         box = tk.Frame(row, bg=SURFACE)
         box.grid(row=0, column=1, sticky="w")
@@ -1461,7 +1465,7 @@ class Panel(tk.Toplevel):
             self._hdr_hint.grid(row=0, column=2, sticky="e")
 
     def set_mode(self, mode, note=None, off_text="–"):
-        """mode: (genişlik, yükseklik, hz) ya da None. note: ör. 'ekran kapalı' — değerler sönük gösterilir."""
+        """mode: (width, height, hz) or None. note: e.g. 'screen off' — the values are shown dimmed."""
         if self._resolution is None:
             return
         if mode:
@@ -1474,12 +1478,12 @@ class Panel(tk.Toplevel):
         self._mode_note.configure(text=note or "")
 
     def set_hdr_hint(self, text):
-        """HDR satırının sağındaki açıklama (ör. 'Bu panel HDR desteklemiyor')."""
+        """The hint right of the HDR row (e.g. 'Full HDR not supported')."""
         if self._hdr_hint is not None:
             self._hdr_hint.configure(text=text or "")
 
     def set_audio(self, available):
-        """Sadece ses ayarı içeren menüler, monitörden ses çıkmıyorsa gizlenir."""
+        """Pages with only sound settings are hidden if no sound comes out of the monitor."""
         if available == self._audio:
             return
         self._audio = available
@@ -1491,7 +1495,7 @@ class Panel(tk.Toplevel):
         if not available and self._page in self._audio_pages:
             self.show_page(0)
 
-    # ---- pencere: sürükleme, sayfalar --------------------------------------------
+    # ---- window: dragging, pages ------------------------------------------------
     def _drag_start(self, event):
         self._grab = (event.x_root - self.winfo_x(), event.y_root - self.winfo_y())
 
@@ -1505,7 +1509,7 @@ class Panel(tk.Toplevel):
         self._pages[index].tkraise()
         page = self._page_info[index]
         self._h1.configure(text=page.name)
-        self._h2.configure(text=page.osd)
+        self._h2.configure(text=_subtitle(page))
         for i, item in enumerate(self._menu):
             item.active = i == index
             item.paint()
@@ -1513,16 +1517,16 @@ class Panel(tk.Toplevel):
     def minimize(self):
         _minimize(self)
 
-    # ---- durum ---------------------------------------------------------------
+    # ---- state ---------------------------------------------------------------
     def render(self, connected, name, values, error, status=None):
-        """values: {key: monitörden okunan değer}; status: durum etiketinin yazısı (verilmezse Bağlı/Bağlantı yok)"""
-        self._title.configure(text=self._fixed_title or self._cfg["display_name"] or name or "Monitör")
+        """values: {key: value read from the monitor}; status: text of the status label (default Connected/Not connected)"""
+        self._title.configure(text=self._fixed_title or self._cfg["display_name"] or name or t("Monitor"))
         hdr_on = connected and values.get("hdr") == 1
         self._pills.set(connected, hdr_on, status)
         if connected:
             self._banner.pack_forget()
         else:
-            self._banner_text.configure(text=error or "Monitöre bağlanılıyor…")
+            self._banner_text.configure(text=error or t("Connecting to the monitor…"))
             if not self._banner.winfo_manager():
                 self._banner.pack(fill="x", pady=(0, self._margin), after=self._rule)
         for key, pairs in self._bars.items():
@@ -1558,9 +1562,9 @@ class Panel(tk.Toplevel):
     def _on_choice(self, control, chip):
         if chip.active:
             return
-        # confirm: tek metin (her seçenek onay ister) ya da {yazılacak değer: metin} (sadece o seçenekler)
+        # confirm: one text (every option asks) or {value to write: text} (only those options)
         confirm = control.confirm.get(chip.write) if isinstance(control.confirm, dict) else control.confirm
-        if not confirm or self._armed is chip:              # onay gerekmiyor ya da ikinci tıklama
+        if not confirm or self._armed is chip:              # no confirmation needed, or the second click
             self._disarm()
             self._actions.set_choice(control.key, chip.write, chip.read)
             return
@@ -1582,7 +1586,7 @@ class Panel(tk.Toplevel):
             self._set_footer()
 
     def notice(self, text):
-        """Uygulamadan gelen hata bildirimi (alt bilgide, sonraki onay isteğine kadar kalır)."""
+        """Error notice from the app (in the footer, stays until the next confirmation request)."""
         self._disarm()
         self._set_footer(text, ERR_TEXT)
 
@@ -1591,9 +1595,9 @@ class Panel(tk.Toplevel):
             text, color = (self._warning, ERR_TEXT) if self._warning else ("", MUTED)
         self._footer.configure(text=text, fg=color)
 
-    # ---- göster / gizle --------------------------------------------------------
+    # ---- show / hide -----------------------------------------------------------
     def toggle(self):
-        """Gösterildiyse True döner."""
+        """Returns True if it was shown."""
         if self.winfo_viewable() and not _is_minimized(self):
             self.hide()
             return False
@@ -1601,7 +1605,7 @@ class Panel(tk.Toplevel):
         return True
 
     def show(self):
-        """Kullanıcı paneli taşıdıysa son konumunda, taşımadıysa imlecin olduğu ekranın ortasında açılır."""
+        """Opens where the user last moved it, otherwise centred on the screen under the pointer."""
         if _is_minimized(self):
             _restore(self)
         elif self._position is None:
@@ -1620,9 +1624,9 @@ class Panel(tk.Toplevel):
 
 
 class Toast(tk.Toplevel):
-    """Kısayol kullanılınca ekranın alt ortasında kısa süre görünen bildirim."""
+    """Notification shown briefly at the bottom centre of the screen when a hotkey is used."""
 
-    _ICONS = {"PROFİL": "layers", "MONİTÖR": "alert", "GİRİŞ": "alert"}
+    _ICONS = {t("PROFILE"): "layers", t("MONITOR"): "alert", t("INPUT"): "alert"}
 
     def __init__(self, root, fonts, scale):
         super().__init__(root, bg=SURFACE)
@@ -1671,7 +1675,7 @@ class Toast(tk.Toplevel):
         self._caption.configure(text=spaced(caption))
         self.update_idletasks()
         width, height = self.winfo_reqwidth(), self.winfo_reqheight()
-        left, top, right, bottom = work_area(0, 0)      # birincil ekran
+        left, top, right, bottom = work_area(0, 0)      # primary screen
         self.geometry("+%d+%d" % ((left + right - width) // 2, bottom - height - self._offset))
         self.deiconify()
         self.lift()
@@ -1682,6 +1686,11 @@ class Toast(tk.Toplevel):
     def _expire(self):
         self._timer = None
         self.withdraw()
+
+
+def _subtitle(page):
+    """Second line of a page name: the monitor menu's (English) name, left out when it is the same."""
+    return "" if page.osd == page.name else page.osd
 
 
 def profile_matches(profile, values):

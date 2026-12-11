@@ -1,10 +1,10 @@
-"""Ekranla konuşan arka plan iş parçacığı.
+"""Background thread that talks to the display.
 
-- Arayüz hiçbir zaman DDC çağrısını beklemez; istekler buraya bırakılır.
-- Debounce: aynı özellik için bekleyen son değer kazanır ve yazmalar arasında en az
-  MIN_INTERVAL geçer. Slider sürüklenirken ~150 ms'de bir, bırakılınca son değer gönderilir.
-- Yazma/okuma başarısız olursa (uyku, kablo çıkarma -> handle geçersiz) monitörler
-  yeniden enumerate edilip bir kez daha denenir.
+- The interface never waits for a DDC call; requests are left here.
+- Debounce: the last pending value for a feature wins, and at least MIN_INTERVAL passes between
+  writes. While a slider is dragged a value goes out about every 150 ms, and the last one on release.
+- If a write or read fails (sleep, unplugged cable -> invalid handle) the monitors are enumerated
+  again and it is tried once more.
 """
 
 import logging
@@ -13,6 +13,7 @@ import threading
 import time
 
 from display import DisplayError, parse_capabilities
+from i18n import t
 
 if sys.platform == "win32":
     import ddc
@@ -23,31 +24,29 @@ log = logging.getLogger("monitorosd")
 
 MIN_INTERVAL = 0.15
 
-NO_DISPLAY = (
-    "Monitöre ulaşılamadı. Monitörün kendi menüsünde DDC/CI açık mı ve kablo doğrudan "
-    "(adaptör/dock olmadan) bağlı mı kontrol et."
-)
-# Ayrıntılı hata (Windows hata kodu) sadece günlüğe yazılır; panelde sade mesaj görünür.
-WRITE_FAILED = "Monitöre komut gönderilemedi. Tekrar denemek için “Yeniden dene”ye bas."
-READ_FAILED = "Monitörden ayarlar okunamadı. Tekrar denemek için “Yeniden dene”ye bas."
+NO_DISPLAY = t("Could not reach the monitor. Check that DDC/CI is on in the monitor's own menu and that "
+               "the cable is connected directly (no adapter or dock).")
+# The detailed error (Windows error code) only goes to the log; the panel shows a plain message.
+WRITE_FAILED = t("Could not send the command to the monitor. Press “Retry” to try again.")
+READ_FAILED = t("Could not read the settings from the monitor. Press “Retry” to try again.")
 
 
 class Controller:
     def __init__(self, notify):
-        """notify(state): iş parçacığından çağrılır.
+        """notify(state): called from the worker thread.
 
-        state = {"connected": bool, "name": str, "values": {feature: (mevcut, max)}, "error": str|None}
+        state = {"connected": bool, "name": str, "values": {feature: (current, max)}, "error": str|None}
         """
         self._notify = notify
         self._display = None
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._pending = {}
-        self._refresh = True          # açılışta mevcut değerleri oku
+        self._refresh = True          # read the current values at start
         self._stopping = False
         self._thread = threading.Thread(target=self._run, name="display-worker", daemon=True)
 
-    # ---- arayüz iş parçacığından çağrılanlar -------------------------------
+    # ---- called from the interface thread ----------------------------------
     def start(self):
         self._wake.set()
         self._thread.start()
@@ -68,7 +67,7 @@ class Controller:
         self._wake.set()
         self._thread.join(timeout=2)
 
-    # ---- iş parçacığı --------------------------------------------------------
+    # ---- worker thread -------------------------------------------------------
     def _run(self):
         while True:
             self._wake.wait()
@@ -88,19 +87,19 @@ class Controller:
         self._drop()
 
     def _connect(self):
-        """DDC'ye cevap veren ilk monitörü seçer."""
+        """Picks the first monitor that answers over DDC."""
         self._drop()
         for display in self._find():
             if self._display is None:
                 try:
                     display.probe()
-                    try:                        # hangi ayarlar ve seçenekler var (yoksa hepsi denenir)
+                    try:                        # which settings and options exist (if unknown, all are tried)
                         display.caps = parse_capabilities(display.capabilities())
-                    except Exception as exc:    # bozuk cevap: yeteneksiz devam
-                        log.info("yetenek dizesi okunamadı: %s", exc)
+                    except Exception as exc:    # garbled reply: carry on without capabilities
+                        log.info("capabilities string could not be read: %s", exc)
                         display.caps = None
                     self._display = display
-                    log.info("monitör bulundu: %s (%s)", display.name, display.device)
+                    log.info("monitor found: %s (%s)", display.name, display.device)
                     continue
                 except DisplayError:
                     pass
@@ -109,7 +108,7 @@ class Controller:
 
     @staticmethod
     def _find():
-        # İleride başka arka uçlar (ör. laptop paneli için WMI) buraya eklenir.
+        # Other back ends would be added here.
         return ddc.find_displays()
 
     def _drop(self):
@@ -127,7 +126,7 @@ class Controller:
                     self._display.write(feature, value)
                 return
             except DisplayError as exc:
-                log.warning("yazma başarısız, monitörler yeniden taranacak: %s", exc)
+                log.warning("write failed, scanning the monitors again: %s", exc)
                 error = WRITE_FAILED
                 self._drop()
         self._notify({"connected": False, "name": "", "values": {}, "error": error})
@@ -138,10 +137,10 @@ class Controller:
             if self._display is None and not self._connect():
                 break
             try:
-                self._display.probe()           # handle hâlâ geçerli mi (HDR'de parlaklık DDC'ye dokunmaz)
+                self._display.probe()           # is the handle still valid (in HDR, brightness does not use DDC)
                 values = {"brightness": self._display.read("brightness")}
             except DisplayError as exc:
-                log.warning("okuma başarısız, monitörler yeniden taranacak: %s", exc)
+                log.warning("read failed, scanning the monitors again: %s", exc)
                 error = READ_FAILED
                 self._drop()
                 continue
@@ -149,7 +148,7 @@ class Controller:
                 if feature == "brightness":
                     continue
                 if self._pending:
-                    # Okuma turu uzun (ayar başına ~60 ms); araya giren yazma bekletilmesin.
+                    # A read pass is long (~60 ms per setting); do not keep a write waiting.
                     with self._lock:
                         self._refresh = True
                     self._wake.set()
@@ -157,7 +156,7 @@ class Controller:
                 try:
                     values[feature] = self._display.read(feature)
                 except DisplayError as exc:
-                    log.info("%s desteklenmiyor: %s", feature, exc)
+                    log.info("%s not supported: %s", feature, exc)
             self._notify({"connected": True, "name": self._display.name, "device": self._display.device,
                           "description": getattr(self._display, "description", ""),
                           "caps": self._display.caps, "values": values, "error": None})

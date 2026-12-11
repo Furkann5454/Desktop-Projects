@@ -1,8 +1,8 @@
 @echo off
-rem MonitorOSD'yi Windows'a kurar: gerekli Python paketleri (pystray, Pillow) + Başlat menüsü kısayolu.
-rem   windows\kur.bat              kur
-rem   windows\kur.bat --autostart  ayrıca oturum açılınca arka planda başlat
-rem   windows\kur.bat --uninstall  kısayolları kaldır (ayarlar ve dosyalar yerinde kalır)
+rem Installs MonitorOSD on Windows: the Python packages it needs (pystray, Pillow) + a Start menu shortcut.
+rem   windows\install.bat              install
+rem   windows\install.bat --autostart  also start in the background at login
+rem   windows\install.bat --uninstall  remove the shortcuts (settings and files stay)
 chcp 65001 >nul
 setlocal
 for %%I in ("%~dp0..") do set "APP=%%~fI"
@@ -11,7 +11,7 @@ set "STARTUP=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\MonitorOSD.
 
 if /i "%~1"=="--uninstall" (
     del "%MENU%" "%STARTUP%" >nul 2>&1
-    echo Kısayollar kaldırıldı. Ayarlar: %APP%\config.json
+    echo Removed the shortcuts. Settings: %APP%\config.json
     exit /b 0
 )
 
@@ -19,33 +19,33 @@ set "PY="
 where py >nul 2>&1 && set "PY=py -3"
 if not defined PY where python >nul 2>&1 && set "PY=python"
 if not defined PY (
-    echo Python 3 bulunamadı. https://www.python.org/downloads/ adresinden kur
-    echo ^(kurulumda "Add python.exe to PATH" ve "tcl/tk" seçili olsun^), sonra bu betiği yeniden çalıştır.
+    echo Python 3 not found. Install it from https://www.python.org/downloads/
+    echo ^(tick "Add python.exe to PATH" and "tcl/tk" in its installer^), then run this script again.
     exit /b 1
 )
 
-echo == Python paketleri
+echo == Python packages
 %PY% -m pip install --quiet --disable-pip-version-check --upgrade -r "%APP%\requirements.txt" || (
-    echo pip ile paket kurulamadı.
+    echo pip could not install the packages.
     exit /b 1
 )
 
 for /f "delims=" %%P in ('%PY% -c "import os, sys; print(os.path.join(os.path.dirname(sys.executable), 'pythonw.exe'))"') do set "PYW=%%P"
 if not exist "%PYW%" (
-    echo pythonw.exe bulunamadı: %PYW%
+    echo pythonw.exe not found: %PYW%
     exit /b 1
 )
 
-echo == Başlat menüsü kısayolu
+echo == Start menu shortcut
 call :shortcut "%MENU%" ""
 if /i "%~1"=="--autostart" (
     call :shortcut "%STARTUP%" "--hidden"
-    echo Oturum açılınca arka planda başlayacak.
+    echo Starts in the background at login.
 )
 
 echo.
-echo Kuruldu. Başlat menüsünden MonitorOSD'yi aç.
-echo Ayarlar ve günlük: %APP%
+echo Installed. Open MonitorOSD from the Start menu.
+echo Settings and log: %APP%
 exit /b 0
 
 :shortcut

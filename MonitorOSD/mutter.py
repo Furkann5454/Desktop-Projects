@@ -1,10 +1,10 @@
-"""Linux (GNOME): ekran yapılandırması, Mutter'ın org.gnome.Mutter.DisplayConfig DBus arayüzüyle.
+"""Linux (GNOME): display configuration through Mutter's org.gnome.Mutter.DisplayConfig D-Bus interface.
 
-Windows'taki DisplayConfig / ChangeDisplaySettingsEx çağrılarının GNOME karşılığı. GNOME Ayarlar >
-Ekranlar da aynı arayüzü kullanır; X11 ve Wayland oturumunda aynı çalışır. python3-gi (Gio) gerekir.
+The GNOME counterpart of the DisplayConfig / ChangeDisplaySettingsEx calls on Windows. GNOME Settings >
+Displays uses the same interface; it works the same in X11 and Wayland sessions. Needs python3-gi (Gio).
 
-Kalıcı (persistent) değişikliklerde GNOME kendi "Değişiklikler korunsun mu?" penceresini açabilir;
-onaylanmazsa ~20 sn sonra eski ayara döner (GNOME Ayarlar'daki davranışla aynı).
+For persistent changes GNOME may open its own "Keep changes?" dialog; if not confirmed it goes back to
+the old setting after ~20 s (same as in GNOME Settings).
 """
 
 import logging
@@ -15,7 +15,7 @@ log = logging.getLogger("monitorosd")
 
 try:
     from gi.repository import Gio, GLib
-except Exception:              # gi yok (GNOME dışı ya da paket kurulmamış): ekran ayarları gösterilmez
+except Exception:              # no gi (not GNOME, or package missing): display settings are not shown
     Gio = GLib = None
 
 _NAME = "org.gnome.Mutter.DisplayConfig"
@@ -23,8 +23,8 @@ _PATH = "/org/gnome/Mutter/DisplayConfig"
 _CACHE_SECONDS = 0.5
 _VERIFY, _TEMPORARY, _PERSISTENT = 0, 1, 2
 
-# GetCurrentState'teki monitör özelliği -> ApplyMonitorsConfig'teki adı ve türü (değiştirilmeyen
-# ayarlar, örneğin GNOME'da açılmış HDR, her uygulamada aynen geri gönderilir).
+# Monitor property in GetCurrentState -> its name and type in ApplyMonitorsConfig (settings that are not
+# changed, e.g. HDR turned on in GNOME, are sent back unchanged on every apply).
 _KEEP_PROPS = {"color-mode": ("color-mode", "u"), "is-underscanning": ("underscanning", "b"),
                "rgb-range": ("rgb-range", "u")}
 
@@ -93,14 +93,14 @@ class State:
         return [m for m in self.monitors.values() if not m.builtin]
 
     def logical_size(self, lm, modes=None):
-        """Mantıksal monitörün masaüstündeki boyutu (ölçek ve yön dahil)."""
+        """Size of the logical monitor on the desktop (scale and orientation included)."""
         modes = modes or {}
         monitor = self.monitors[lm.connectors[0]]
         mode = modes.get(monitor.connector) or monitor.current or monitor.preferred
         width, height = mode.width, mode.height
         if lm.transform % 2:
             width, height = height, width
-        if self.props.get("layout-mode", 1) == 1:            # 1 = mantıksal (ölçekli) düzen
+        if self.props.get("layout-mode", 1) == 1:            # 1 = logical (scaled) layout
             width, height = width / lm.scale, height / lm.scale
         return int(round(width)), int(round(height))
 
@@ -119,8 +119,8 @@ def _call(method, args=None, timeout=5000):
         reply = _connection().call_sync(_NAME, _PATH, _NAME, method, args, None,
                                         Gio.DBusCallFlags.NONE, timeout, None)
         return reply.unpack()
-    except Exception as exc:                    # GLib.Error: Mutter yok / yapılandırma reddedildi
-        log.info("Mutter %s başarısız: %s", method, exc)
+    except Exception as exc:                    # GLib.Error: no Mutter / configuration rejected
+        log.info("Mutter %s failed: %s", method, exc)
         return None
 
 
@@ -129,7 +129,7 @@ def available():
 
 
 def state(fresh=False):
-    """Şu anki ekran yapılandırması (State) ya da GNOME/Mutter yoksa None. Kısa süre önbelleklenir."""
+    """The current display configuration (State), or None without GNOME/Mutter. Cached briefly."""
     global _cache
     with _lock:
         stamp, cached = _cache
@@ -158,10 +158,10 @@ def _monitor_props(monitor, extra=None):
 
 
 def _pack(layout, old, new, axis):
-    """Tek sıra dizilişi (axis 0: yan yana, 1: alt alta) yeni boyutlarla boşluksuz yeniden dizer.
-    Diğer eksendeki kaydırma (ör. dizüstü monitörden 202 px aşağıda) korunur, ama komşusuyla en az
-    1 piksel örtüşecek şekilde sınırlanır (Mutter bitişik olmayan ekranları reddeder).
-    Eski diziliş gerçekten tek sıra değilse False."""
+    """Re-packs a single row (axis 0: side by side, 1: stacked) with the new sizes, without gaps.
+    The offset on the other axis (e.g. the laptop 202 px lower than the monitor) is kept, but clamped so it
+    overlaps its neighbour by at least 1 pixel (Mutter rejects screens that do not touch).
+    False if the old layout is not really a single row."""
     a, b = ("x", "y") if axis == 0 else ("y", "x")
     items = sorted(layout, key=lambda i: i[a])
     for first, second in zip(items, items[1:]):
@@ -180,19 +180,19 @@ def _pack(layout, old, new, axis):
 
 
 def _relayout(current, layout, sizes, old_sizes):
-    """Boyutu değişen ekranlardan sonra tek sıra (yan yana ya da alt alta) dizilişi boşluksuz yeniden
-    hizalar. Daha karmaşık dizilişlere dokunulmaz (Mutter geçersiz bulursa reddeder)."""
+    """After screens change size, re-aligns a single-row layout (side by side or stacked) without gaps.
+    More complex layouts are left alone (Mutter rejects them if invalid)."""
     if len(layout) < 2:
         return
     if _pack(layout, old_sizes, sizes, 0) or _pack(layout, old_sizes, sizes, 1):
         left, top = min(i["x"] for i in layout), min(i["y"] for i in layout)
-        for item in layout:                       # Mutter en soldaki/üstteki ekranın 0'da olmasını ister
+        for item in layout:                       # Mutter wants the leftmost/topmost screen at 0
             item["x"] -= left
             item["y"] -= top
 
 
 def _send(current, layout, method=_PERSISTENT):
-    """layout: [{"x","y","scale","transform","primary","monitors": [(bağlayıcı, kip kimliği, {özellik})]}]"""
+    """layout: [{"x","y","scale","transform","primary","monitors": [(connector, mode id, {property})]}]"""
     logical = [(int(i["x"]), int(i["y"]), float(i["scale"]), int(i["transform"]), bool(i["primary"]),
                 [(c, mode_id, props) for c, mode_id, props in i["monitors"]]) for i in layout]
     props = {}
@@ -203,7 +203,7 @@ def _send(current, layout, method=_PERSISTENT):
 
 
 def apply(layout):
-    """Önce Mutter'a doğrulatır, geçerliyse kalıcı olarak uygular. Başarılıysa True."""
+    """Has Mutter verify it first, then applies it persistently if valid. True on success."""
     current = state(fresh=True)
     if current is None:
         return False
@@ -213,8 +213,8 @@ def apply(layout):
 
 
 def layout_from(current, modes=None, transforms=None, extra_props=None):
-    """Şu anki dizilişi kopyalar; modes {bağlayıcı: Mode}, transforms {bağlayıcı: yön},
-    extra_props {bağlayıcı: {ad: (tür, değer)}} verilenleri değiştirir."""
+    """Copies the current layout; modes {connector: Mode}, transforms {connector: orientation} and
+    extra_props {connector: {name: (type, value)}} replace what they give."""
     modes, transforms, extra_props = modes or {}, transforms or {}, extra_props or {}
     layout, sizes, old_sizes = [], {}, {}
     for lm in current.logical:
@@ -226,7 +226,7 @@ def layout_from(current, modes=None, transforms=None, extra_props=None):
             if connector in transforms:
                 transform = transforms[connector]
             if not any(abs(s - scale) < 0.01 for s in mode.scales):
-                scale = mode.preferred_scale             # yeni çözünürlük eski ölçeği desteklemiyor
+                scale = mode.preferred_scale             # the new resolution does not support the old scale
             monitors.append((connector, mode.id, _monitor_props(monitor, extra_props.get(connector))))
         item = {"x": lm.x, "y": lm.y, "scale": scale, "transform": transform, "primary": lm.primary,
                 "monitors": monitors}

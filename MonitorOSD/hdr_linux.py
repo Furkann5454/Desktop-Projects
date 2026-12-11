@@ -1,17 +1,17 @@
-"""hdr.py'nin Linux (GNOME) karşılığı.
+"""Linux (GNOME) counterpart of hdr.py.
 
-GNOME 48 ve sonrası HDR'yi Mutter'ın "color-mode" monitör özelliğiyle açıp kapatır (0 = SDR,
-1 = BT.2100 / HDR); GNOME Ayarlar > Ekranlar'daki HDR anahtarı budur. Daha eski GNOME'da bu özellik
-yoktur: find() None döner ve panel HDR anahtarını göstermez.
+GNOME 48 and later turn HDR on and off with Mutter's "color-mode" monitor property (0 = SDR,
+1 = BT.2100 / HDR); that is the HDR switch in GNOME Settings > Displays. Older GNOME does not have the
+property: find() returns None and the panel does not show the HDR switch.
 
-Windows'taki "SDR içerik parlaklığı" çağrısının Linux'ta karşılığı yok. G27Q20 HDR'de arka ışığını
-kilitlediği için HDR açıkken parlaklık kaydırıcısı çalışmaz; panel bunu açıkça yazar (SDR_CONTROL).
-Otomatik renk yönetimi (ACM) Windows'a özgüdür.
+Windows' "SDR content brightness" call has no Linux counterpart. On monitors that lock their backlight
+in HDR (models.py "hdr_locks_brightness") the brightness slider cannot work while HDR is on; the panel
+says so (SDR_CONTROL). Auto colour management (ACM) is Windows-only.
 """
 
 import mutter
 
-SDR_CONTROL = False        # HDR açıkken SDR içerik parlaklığı ayarlanabiliyor mu
+SDR_CONTROL = False        # can SDR content brightness be set while HDR is on
 
 
 def _monitor(target):
@@ -21,14 +21,14 @@ def _monitor(target):
 
 
 def available():
-    """Bu GNOME HDR'yi biliyor mu (Mutter monitörlerde "supported-color-modes" bildiriyor mu)?
-    Bilmiyorsa (GNOME 47 ve öncesi, X11 oturumu) panelde HDR satırı hiç çizilmez."""
+    """Does this GNOME know HDR (does Mutter report "supported-color-modes" on monitors)?
+    If not (GNOME 47 and earlier, X11 session), the panel does not draw the HDR row at all."""
     current = mutter.state()
     return bool(current) and any("supported-color-modes" in m.props for m in current.monitors.values())
 
 
 def find(device):
-    """Bağlayıcı adı (HDR bilgisi veren GNOME'da) ya da None."""
+    """Connector name (on a GNOME that reports HDR) or None."""
     current, monitor = _monitor(device)
     if monitor is None or "supported-color-modes" not in monitor.props:
         return None

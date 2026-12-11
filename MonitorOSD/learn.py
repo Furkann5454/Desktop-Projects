@@ -1,11 +1,11 @@
-"""Canlı öğrenme aracı: monitör menüsündeki bir ayarın hangi DDC/CI (VCP) koduna denk geldiğini bulur.
+"""Live learning tool: finds which DDC/CI (VCP) code a setting in the monitor's menu corresponds to.
 
-Monitöre hiçbir şey YAZMAZ, sadece okur. Araç monitörü sürekli tarar; sen ayarı joystick ile
-değiştirdikçe hangi kodun oynadığını kendisi görür. Senin yaptığın: söylenen ayarı menüde değiştirmek
-ve (gerekirse) son hali / menüde görünen sayıyı bir tıkla bildirmek.
+It never WRITES to the monitor, it only reads. The tool scans the monitor continuously; as you change the
+setting with the joystick it sees which code moves. What you do: change the named setting in the menu
+and (when needed) report the final state / the number shown in the menu with one click.
 
-Çalıştırma: python ogren.py  (ya da tray menüsü > "Monitör ayarlarını öğren…")
-Sonuç: ogrenilen.json (her ayardan sonra kaydedilir). Panel bu dosyayı okur.
+Run: python learn.py  (or tray menu > "Learn monitor settings…")
+Result: learned.json (saved after every setting). The panel reads this file.
 """
 
 import ctypes
@@ -19,13 +19,14 @@ from ctypes import wintypes
 
 import controls
 from display import DisplayError
+from i18n import t
 
 if sys.platform == "win32":
     import ddc
 else:
     import ddc_linux as ddc
 
-# İzlenen kodlar: üreticiye özel (E1-FF) + ekran modu (DC) + birkaç standart koddaki yan etkiler.
+# Watched codes: manufacturer-specific (E1-FF) + display mode (DC) + side effects on a few standard codes.
 WATCH = [0xDC, 0x6C, 0x6E, 0x70, 0xB6, 0xCA] + [c for c in range(0xE1, 0x100) if c != 0xEC and c != 0xFC]
 
 BG, PANEL, SURFACE = "#111214", "#17181B", "#1F2125"
@@ -35,19 +36,19 @@ if sys.platform != "win32":
     FONT, BOLD, BIG, SMALL = ("Ubuntu", 10), ("Ubuntu", 11, "bold"), ("Ubuntu", 15, "bold"), ("Ubuntu", 9)
 
 KIND_TEXT = {
-    "toggle": "Joystick ile bu ayarı bir kez kapat-aç (ya da aç-kapat). İstediğin halde bırak, "
-              "sonra aşağıdan son halini seç.",
-    "numeric": "Joystick ile değeri birkaç kademe değiştir. İstediğin değerde bırak, menüde görünen "
-               "sayıyı aşağıya yaz ve Kaydet'e bas.",
-    "options": "Önce listedeki İLK seçeneğe getir, sonra sırayla SONUNCUYA kadar tek tek ilerle; her "
-               "seçenekte yeşil kutuda yeni değer görünene kadar (~3 sn) bekle. "
-               "Aşağıdaki kutuda seçeneklerin adları menüdeki sırayla virgülle yazılı olmalı "
-               "(bilinmeyenleri menüde gördüğün gibi düzelt). Sonra Kaydet'e bas.",
+    "toggle": t("Turn this setting off and on once with the joystick (or on and off). Leave it the way you "
+                "want, then pick its final state below."),
+    "numeric": t("Change the value a few steps with the joystick. Leave it at the value you want, type the "
+                 "number shown in the menu below and press Save."),
+    "options": t("First go to the FIRST option in the list, then step one by one to the LAST; at each option "
+                 "wait until a new value shows in the green box (~3 s). The box below must list the options "
+                 "in menu order, separated by commas (correct unknown ones as you see them in the menu). "
+                 "Then press Save."),
 }
 
 
 def read_all(handle, codes):
-    """{kod (onaltılık yazı): (değer, en yüksek)}; okunamayan kodlar atlanır."""
+    """{code (hex text): (value, maximum)}; unreadable codes are skipped."""
     values = {}
     if sys.platform != "win32":               # Linux: handle = ddc_linux.DdcDisplay
         for code in codes:
@@ -68,13 +69,13 @@ def read_all(handle, codes):
 
 
 class Watcher(threading.Thread):
-    """Arka planda kodları tarar; her farklı durumu (kod -> değer) sırayla kaydeder."""
+    """Scans the codes in the background; records each distinct state (code -> value) in order."""
 
     def __init__(self, handle):
         super().__init__(daemon=True)
         self.handle = handle
         self.lock = threading.Lock()
-        self.states = []            # [{kod: değer}] — art arda aynı olanlar tek sayılır
+        self.states = []            # [{code: value}] — identical consecutive states count once
         self.tops = {}
         self.sweeps = 0
         self.alive = True
@@ -90,7 +91,7 @@ class Watcher(threading.Thread):
     def run(self):
         while self.alive:
             reading = read_all(self.handle, WATCH)
-            if len(reading) < len(WATCH) // 2:          # monitör o an cevap vermedi
+            if len(reading) < len(WATCH) // 2:          # the monitor did not answer just then
                 time.sleep(0.3)
                 continue
             current = {code: pair[0] for code, pair in reading.items()}
@@ -107,7 +108,7 @@ class Watcher(threading.Thread):
 
 
 def changes(states):
-    """Durumlar arasında değeri değişen kodlar: {kod: [sırayla görülen değerler (ardışık tekrarsız)]}"""
+    """Codes whose value changes between states: {code: [values in the order seen (no consecutive repeats)]}"""
     result = {}
     for code in sorted({c for s in states for c in s}):
         seq = []
@@ -123,7 +124,7 @@ def changes(states):
 class Learner:
     def __init__(self):
         self.root = tk.Tk()
-        self.root.title("MonitorOSD – ayar öğrenme")
+        self.root.title(t("MonitorOSD – learn settings"))
         self.root.configure(bg=BG)
         self.root.attributes("-topmost", True)
         self.data = {"baseline": {}, "features": {}}
@@ -131,7 +132,7 @@ class Learner:
             with open(controls.LEARNED_FILE, encoding="utf-8") as fh:
                 self.data = json.load(fh)
         self.data.setdefault("features", {})
-        self.items = []                   # bağlanınca: monitör modelinin menü listesi (models.py)
+        self.items = []                   # once connected: the monitor model's menu list (models.py)
         self.index = 0
         self.display = None
         self.watcher = None
@@ -141,7 +142,7 @@ class Learner:
         self.root.protocol("WM_DELETE_WINDOW", self._close)
         self.root.after(300, self._tick)
 
-    # ---- arayüz ------------------------------------------------------------------
+    # ---- interface ---------------------------------------------------------------
     def _build(self):
         root = self.root
         main = tk.Frame(root, bg=BG)
@@ -174,9 +175,9 @@ class Learner:
 
         bottom = tk.Frame(right, bg=BG)
         bottom.pack(side="bottom", fill="x")
-        self._button(bottom, "Bu ayar menümde yok", self._absent).pack(side="left")
-        self._button(bottom, "Bu ayarı baştan al", self._restart).pack(side="left", padx=(6, 0))
-        self._button(bottom, "Sonraki ›", self._next).pack(side="right")
+        self._button(bottom, t("Not in my menu"), self._absent).pack(side="left")
+        self._button(bottom, t("Start this setting over"), self._restart).pack(side="left", padx=(6, 0))
+        self._button(bottom, t("Next ›"), self._next).pack(side="right")
         self.footer = tk.Label(root, bg=BG, fg=FAINT, font=SMALL, anchor="w")
         self.footer.pack(fill="x", padx=18, pady=(0, 12))
 
@@ -207,7 +208,7 @@ class Learner:
         self.listbox.selection_clear(0, "end")
         self.listbox.selection_set(self.index)
         self.listbox.see(self.index)
-        self.footer.configure(text="%d / %d ayar bulundu   ·   ✓ bulundu   ? belirsiz   – menüde yok   ·   %s"
+        self.footer.configure(text=t("%d / %d settings found   ·   ✓ found   ? unclear   – not in menu   ·   %s")
                               % (done, len(self.items), controls.LEARNED_FILE))
 
     def _pick(self):
@@ -217,9 +218,9 @@ class Learner:
             self._show()
 
     def _first_open(self):
-        if not self.items:                # monitör yok ya da menüsü bilinmiyor (_connect yazdı)
+        if not self.items:                # no monitor, or its menu is unknown (_connect said so)
             return
-        # İlk henüz öğrenilmemiş ayardan başla.
+        # Start at the first setting not learned yet.
         for i, entry in enumerate(self.items):
             if self._status(entry[1])[0].strip() == "":
                 self.index = i
@@ -228,21 +229,21 @@ class Learner:
 
     def _show(self):
         group, name, kind, where, options = self.items[self.index]
-        self.where.configure(text="Monitör menüsünde:  " + where)
+        self.where.configure(text=t("In the monitor's menu:  ") + where)
         self.title.configure(text=name)
         self.hint.configure(text=KIND_TEXT[kind])
         self.result.configure(text="")
         for child in self.form.winfo_children():
             child.destroy()
         if kind == "toggle":
-            tk.Label(self.form, text="Bıraktığın son hali:", bg=BG, fg=MUTED, font=SMALL).pack(anchor="w")
+            tk.Label(self.form, text=t("The state you left it in:"), bg=BG, fg=MUTED, font=SMALL).pack(anchor="w")
             row = tk.Frame(self.form, bg=BG)
             row.pack(anchor="w", pady=(4, 0))
-            self._button(row, "Son hali AÇIK (ON)", lambda: self._save_toggle("ON"), True).pack(side="left")
-            self._button(row, "Son hali KAPALI (OFF)", lambda: self._save_toggle("OFF"), True).pack(
+            self._button(row, t("Final state ON"), lambda: self._save_toggle("ON"), True).pack(side="left")
+            self._button(row, t("Final state OFF"), lambda: self._save_toggle("OFF"), True).pack(
                 side="left", padx=(6, 0))
         else:
-            text = "Menüde şu an görünen sayı:" if kind == "numeric" else "Seçenekler (menüdeki sırayla):"
+            text = t("Number shown in the menu now:") if kind == "numeric" else t("Options (in menu order):")
             tk.Label(self.form, text=text, bg=BG, fg=MUTED, font=SMALL).pack(anchor="w")
             row = tk.Frame(self.form, bg=BG)
             row.pack(fill="x", pady=(4, 0))
@@ -251,12 +252,12 @@ class Learner:
             if kind == "options" and options:
                 self.entry.insert(0, ", ".join(options))
             self.entry.bind("<Return>", lambda e: self._save())
-            self._button(row, "Kaydet", self._save, True).pack(side="left", padx=(6, 0))
+            self._button(row, t("Save"), self._save, True).pack(side="left", padx=(6, 0))
         self._refresh_list()
         if self.watcher:
             self.watcher.reset()
 
-    # ---- canlı izleme ---------------------------------------------------------------
+    # ---- live watching ---------------------------------------------------------------
     def _connect(self):
         for display in ddc.find_displays():
             if self.display is None:
@@ -268,16 +269,16 @@ class Learner:
                     pass
             display.close()
         if self.display is None:
-            self.live.configure(text="Monitör bulunamadı (DDC/CI). Aracı kapatıp tekrar aç.", fg=RED)
+            self.live.configure(text=t("No monitor found (DDC/CI). Close the tool and open it again."), fg=RED)
             return
         name = self.display.name
         controls.set_monitor(name, None)
         self.items = [list(entry) for entry in controls.osd_menu()]
         if not self.items:
-            self.live.configure(text="Bu monitörün (%s) menü listesi bilinmiyor; models.py'de \"osd_menu\" "
-                                     "olarak eklenmeli." % name, fg=RED)
+            self.live.configure(text=t("This monitor's (%s) menu list is not known; it has to be added to models.py "
+                                       "as \"osd_menu\".") % name, fg=RED)
             return
-        if self.data.get("model", name) != name:      # dosya başka bir monitörde öğrenilmiş: baştan
+        if self.data.get("model", name) != name:      # the file was learned on another monitor: start over
             self.data = {"baseline": {}, "features": {}}
         self.data["model"] = name
         self.watcher = Watcher(self.display._handle)
@@ -289,29 +290,29 @@ class Learner:
             return
         states, sweeps = self.watcher.snapshot()
         if sweeps == 0:
-            self.live.configure(text="Monitör okunuyor…", fg=AMBER)
+            self.live.configure(text=t("Reading the monitor…"), fg=AMBER)
             return
         found = changes(states)
         if not found:
-            self.live.configure(text="İzleniyor… Şimdi ayarı monitörün menüsünde değiştir.", fg=AMBER)
+            self.live.configure(text=t("Watching… Now change the setting in the monitor's menu."), fg=AMBER)
             return
         parts = ["0x%s: %s" % (code, " → ".join(str(v) for v in seq[-8:])) for code, seq in found.items()]
-        self.live.configure(text="Değişen kod(lar):\n" + "\n".join(parts), fg=GREEN)
+        self.live.configure(text=t("Changed code(s):") + "\n" + "\n".join(parts), fg=GREEN)
 
-    # ---- kaydetme ------------------------------------------------------------------
+    # ---- saving --------------------------------------------------------------------
     def _primary(self, states):
-        """Bu ayarın kodu: en çok farklı değer alan kod. Eşitlik varsa (None, açıklama)."""
+        """This setting's code: the code that took the most distinct values. On a tie, (None, explanation)."""
         found = changes(states)
         if not found:
-            return None, "Hiçbir kod değişmedi. Ayarı menüde gerçekten değiştirdiysen bu ayar DDC/CI'da yok."
+            return None, t("No code changed. If you really changed the setting in the menu, it is not on DDC/CI.")
         ranked = sorted(found.items(), key=lambda kv: -len(set(kv[1])))
         if len(ranked) > 1 and len(set(ranked[0][1])) == len(set(ranked[1][1])):
-            return None, ("Birden fazla kod aynı şekilde değişti (%s). Baştan alıp ayarı biraz daha "
-                          "değiştir." % ", ".join("0x" + c for c, s in ranked[:3]))
+            return None, (t("Several codes changed the same way (%s). Start over and change the setting a "
+                            "bit more.") % ", ".join("0x" + c for c, s in ranked[:3]))
         return ranked[0][0], None
 
     def _store(self, name, group, code, labelled, note):
-        """labelled: [(etiket, değer)] -> kayıtlar; her kayıt o değerin görüldüğü son durum."""
+        """labelled: [(label, value)] -> records; each record is the last state that value was seen in."""
         states, _ = self.watcher.snapshot()
         records = []
         for label, value in labelled:
@@ -323,9 +324,9 @@ class Learner:
         self._write()
         found, problem = controls.resolve(records)
         if found:
-            self.result.configure(text="✓ %s → 0x%s kaydedildi. %s" % (name, found, note), fg=GREEN)
+            self.result.configure(text=t("✓ %s → 0x%s saved. %s") % (name, found, note), fg=GREEN)
         else:
-            self.result.configure(text="Kaydedildi ama kod ayırt edilemedi; baştan alıp tekrar dene.", fg=RED)
+            self.result.configure(text=t("Saved, but the code could not be told apart; start over and try again."), fg=RED)
         self._refresh_list()
 
     def _save_toggle(self, final_label):
@@ -339,8 +340,8 @@ class Learner:
         final = seq[-1]
         others = [v for v in seq if v != final]
         if len(set(seq)) != 2:
-            self.result.configure(text="0x%s ikiden fazla değer aldı (%s); bu bir aç/kapa ayarı gibi değil."
-                                  % (code, seq), fg=RED)
+            self.result.configure(text=t("0x%s took more than two values (%s); this does not look like an on/off "
+                                    "setting.") % (code, seq), fg=RED)
             return
         other_label = "OFF" if final_label == "ON" else "ON"
         self._store(name, group, code, [(final_label, final), (other_label, others[-1])],
@@ -357,24 +358,24 @@ class Learner:
         text = self.entry.get().strip()
         if kind == "numeric":
             if not text.isdigit():
-                self.result.configure(text="Menüde görünen sayıyı yaz (ör. 12).", fg=RED)
+                self.result.configure(text=t("Type the number shown in the menu (e.g. 12)."), fg=RED)
                 return
             if int(text) != seq[-1]:
-                self.result.configure(text="Menüdeki sayı (%s) ile monitörün bildirdiği değer (%d) aynı değil; "
-                                           "yazdığın sayıyı kontrol et." % (text, seq[-1]), fg=RED)
+                self.result.configure(text=t("The number in the menu (%s) is not the value the monitor reports (%d); "
+                                             "check the number you typed.") % (text, seq[-1]), fg=RED)
                 return
             labelled = [(str(v), v) for v in dict.fromkeys(seq)]
-            self._store(name, group, code, labelled, "Menüdeki sayı = kod değeri (doğrulandı).")
+            self._store(name, group, code, labelled, t("Number in the menu = code value (checked)."))
             return
         labels = [part.strip() for part in text.split(",") if part.strip()]
         if len(labels) < 2:
-            self.result.configure(text="Seçeneklerin adlarını menüdeki sırayla virgülle yaz.", fg=RED)
+            self.result.configure(text=t("Type the option names in menu order, separated by commas."), fg=RED)
             return
         tail = seq[-len(labels):]
         if len(tail) != len(labels) or len(set(tail)) != len(labels):
-            self.result.configure(text="%d seçenek yazdın ama monitörde sırayla %d farklı değer görüldü (%s). "
-                                       "Baştan al: ilk seçeneğe getir, sonra tek tek sonuncuya ilerle."
-                                  % (len(labels), len(set(seq)), seq), fg=RED)
+            self.result.configure(text=t("You typed %d options but the monitor showed %d different values in order "
+                                         "(%s). Start over: go to the first option, then step one by one to the "
+                                         "last.") % (len(labels), len(set(seq)), seq), fg=RED)
             return
         self._store(name, group, code, list(zip(labels, tail)),
                     ", ".join("%s=%d" % pair for pair in zip(labels, tail)))

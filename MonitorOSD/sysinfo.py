@@ -1,6 +1,5 @@
-"""Windows'tan salt okunur bilgiler (saf ctypes):
-- current_mode(device): ekranın etkin çözünürlüğü ve yenileme hızı
-- default_audio_output(): Windows'un varsayılan ses çıkışının adı (monitörden ses çıkıyor mu?)
+"""Display and audio settings on Windows (plain ctypes): display modes, screen layout, screen-off delay,
+HDR video streaming and the default audio output (does sound come out of the monitor?).
 """
 
 import ctypes
@@ -18,7 +17,7 @@ class _DEVMODEW(ctypes.Structure):
         ("dmSize", wintypes.WORD),
         ("dmDriverExtra", wintypes.WORD),
         ("dmFields", wintypes.DWORD),
-        ("dmPositionX", wintypes.LONG),          # ekranlar için birleşimin bu kolu kullanılır
+        ("dmPositionX", wintypes.LONG),          # displays use this branch of the union
         ("dmPositionY", wintypes.LONG),
         ("dmDisplayOrientation", wintypes.DWORD),
         ("dmDisplayFixedOutput", wintypes.DWORD),
@@ -59,13 +58,13 @@ def _devmode(device, index=ENUM_CURRENT_SETTINGS):
 
 
 def current_mode(device):
-    """\\\\.\\DISPLAYn -> (genişlik, yükseklik, hz) ya da None."""
+    """\\\\.\\DISPLAYn -> (width, height, hz) or None."""
     mode = _devmode(device)
     return (mode.dmPelsWidth, mode.dmPelsHeight, mode.dmDisplayFrequency) if mode else None
 
 
 def refresh_rates(device):
-    """Etkin çözünürlükte sürücünün desteklediği yenileme hızları (küçükten büyüğe)."""
+    """Refresh rates the driver supports at the current resolution (ascending)."""
     now = _devmode(device)
     if not now:
         return []
@@ -89,7 +88,7 @@ CDS_UPDATEREGISTRY, CDS_TEST = 0x1, 0x2
 
 
 def set_refresh(device, hz):
-    """Yenileme hızını değiştirir (önce sürücüye sorulur). Başarılıysa True."""
+    """Changes the refresh rate (the driver is asked first). True on success."""
     mode = _devmode(device)
     if mode is None:
         return False
@@ -101,7 +100,7 @@ def set_refresh(device, hz):
 
 
 def resolutions(device):
-    """Sürücünün desteklediği çözünürlükler, büyükten küçüğe: [(genişlik, yükseklik)] (yatay yönde)."""
+    """Resolutions the driver supports, largest first: [(width, height)] (in landscape)."""
     now = _devmode(device)
     if not now:
         return []
@@ -127,14 +126,14 @@ def _apply(device, mode):
 
 
 def orientation(device):
-    """0 yatay, 1 dikey, 2 yatay (ters), 3 dikey (ters) ya da None."""
+    """0 landscape, 1 portrait, 2 landscape (flipped), 3 portrait (flipped), or None."""
     mode = _devmode(device)
     return mode.dmDisplayOrientation if mode else None
 
 
 def set_mode(device, width=None, height=None, hz=None, orient=None):
-    """Çözünürlük / yenileme hızı / yön değiştirir; verilmeyenler korunur. Dikey yönde genişlik ve
-    yükseklik Windows'ta yer değiştirir, bu yüzden çözünürlük hep yatay yönde verilir."""
+    """Changes resolution / refresh rate / orientation; anything not given is kept. Windows swaps width
+    and height in portrait, so the resolution is always given in landscape."""
     mode = _devmode(device)
     if mode is None:
         return False
@@ -151,7 +150,7 @@ def set_mode(device, width=None, height=None, hz=None, orient=None):
     return _apply(device, mode)
 
 
-# ---- masaüstüne bağlı ekranlar ve ekran düzeni ----------------------------------------
+# ---- screens on the desktop and the screen layout --------------------------------------
 class _DISPLAY_DEVICEW(ctypes.Structure):
     _fields_ = [("cb", wintypes.DWORD), ("DeviceName", wintypes.WCHAR * 32), ("DeviceString", wintypes.WCHAR * 128),
                 ("StateFlags", wintypes.DWORD), ("DeviceID", wintypes.WCHAR * 128), ("DeviceKey", wintypes.WCHAR * 128)]
@@ -165,7 +164,7 @@ _user32.SetDisplayConfig.restype = wintypes.LONG
 
 
 def attached():
-    """Masaüstüne bağlı ekranlar: [(\\\\.\\DISPLAYn, monitör kimliği ör. MONITOR\\CMN162E\\...)]."""
+    """Screens on the desktop: [(\\\\.\\DISPLAYn, monitor id e.g. MONITOR\\CMN162E\\...)]."""
     found, index = [], 0
     while True:
         adapter = _DISPLAY_DEVICEW()
@@ -182,12 +181,12 @@ def attached():
 
 
 def device_of(model):
-    """Monitör modeli (ör. 'CMN162E') masaüstündeyse \\\\.\\DISPLAYn, değilse None."""
+    """\\\\.\\DISPLAYn if the monitor model (e.g. 'CMN162E') is on the desktop, else None."""
     return next((device for device, ident in attached() if model and model.lower() in ident.lower()), None)
 
 
 def projection(internal_model):
-    """Ekran düzeni: 'external' (sadece harici) | 'extend' | 'clone' | 'internal' (sadece dizüstü)."""
+    """Screen layout: 'external' (external only) | 'extend' | 'clone' | 'internal' (laptop only)."""
     screens = attached()
     internal = [d for d, ident in screens if internal_model and internal_model.lower() in ident.lower()]
     external = [d for d, ident in screens if d not in internal]
@@ -200,7 +199,7 @@ def projection(internal_model):
 
 
 def native_mode(model):
-    """Panelin kendi (doğal) çözünürlüğü ve yenileme hızı, EDID'den: ekran kapalıyken de okunur."""
+    """The panel's own (native) resolution and refresh rate from the EDID: readable while the screen is off too."""
     import winreg
     try:
         root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Enum\DISPLAY\%s" % model)
@@ -218,7 +217,7 @@ def native_mode(model):
                 edid = bytes(winreg.QueryValueEx(key, "EDID")[0])
         except OSError:
             continue
-        d = edid[54:72]                                   # ilk ayrıntılı zamanlama = tercih edilen mod
+        d = edid[54:72]                                   # first detailed timing = preferred mode
         clock = (d[0] | d[1] << 8) * 10000
         width, blank_w = d[2] | (d[4] & 0xF0) << 4, d[3] | (d[4] & 0x0F) << 8
         height, blank_h = d[5] | (d[7] & 0xF0) << 4, d[6] | (d[7] & 0x0F) << 8
@@ -226,13 +225,13 @@ def native_mode(model):
             return width, height, round(clock / ((width + blank_w) * (height + blank_h)))
 
 
-# ---- HDR video akışı (Ayarlar > Ekran > HDR > "HDR video akışı") -----------------------------
-# Tam HDR'si olmayan (SDR) panellerde de HDR videoları iyileştirerek oynatır. Kullanıcı ayarıdır.
+# ---- HDR video streaming (Settings > Display > HDR > "Stream HDR video") ----------------------
+# Plays HDR videos improved even on panels without full HDR (SDR). A per-user setting.
 _VIDEO_SETTINGS = r"Software\Microsoft\Windows\CurrentVersion\VideoSettings"
 
 
 def hdr_video():
-    """1 / 0 ya da okunamazsa None."""
+    """1 / 0, or None if unreadable."""
     import winreg
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _VIDEO_SETTINGS) as key:
@@ -251,7 +250,7 @@ def set_hdr_video(on):
         return False
 
 
-# ---- ekranı kapatma süresi (güç planı, prizde ve pilde aynı) ------------------------------
+# ---- screen-off delay (power plan, same plugged in and on battery) -------------------------
 _VIDEO = ["SCHEME_CURRENT", "7516b95f-f776-4464-8c53-06167f40cc99", "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e"]
 
 
@@ -262,7 +261,7 @@ def _powercfg(*args):
 
 
 def screen_timeout():
-    """Bilgisayar boştayken ekranın kapanma süresi (saniye, 0 = hiç), prizdeki değer; okunamazsa None."""
+    """Idle time before the screen turns off (seconds, 0 = never), the plugged-in value; None if unreadable."""
     try:
         out = _powercfg("/q", *_VIDEO).stdout
     except (OSError, ValueError):
@@ -285,12 +284,12 @@ _TOPOLOGY = {"internal": 0x1, "clone": 0x2, "extend": 0x4, "external": 0x8}     
 
 
 def set_projection(kind):
-    """Windows'un Win+P seçimi: internal | clone | extend | external."""
+    """Windows' Win+P choice: internal | clone | extend | external."""
     flags = _TOPOLOGY[kind] | 0x80                                  # SDC_APPLY
     return _user32.SetDisplayConfig(0, None, 0, None, flags) == 0
 
 
-# ---- varsayılan ses çıkışı (Core Audio, COM vtable üzerinden) ----------------------
+# ---- default audio output (Core Audio, through the COM vtable) ---------------------
 class _GUID(ctypes.Structure):
     _fields_ = [("a", wintypes.DWORD), ("b", wintypes.WORD), ("c", wintypes.WORD), ("d", ctypes.c_ubyte * 8)]
 
@@ -332,8 +331,8 @@ def _release(obj):
 
 
 def default_audio_output():
-    """Windows'un varsayılan ses çıkışının adı (ör. 'G27Q20 (NVIDIA High Definition Audio)') ya da None."""
-    _ole32.CoInitializeEx(None, 0x2)              # zaten başlatılmışsa sonuç önemsiz
+    """Name of Windows' default audio output (e.g. 'G27Q20 (NVIDIA High Definition Audio)') or None."""
+    _ole32.CoInitializeEx(None, 0x2)              # the result does not matter if it was already initialised
     enumerator, device, store = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
     try:
         if _ole32.CoCreateInstance(ctypes.byref(_GUID(_CLSID_ENUMERATOR)), None, 0x17,     # CLSCTX_ALL
