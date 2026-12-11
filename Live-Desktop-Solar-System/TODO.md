@@ -16,7 +16,7 @@ when it is done and write what was found next to it.
   extension; say where to get it and that the rest of the app works without it.
 - [ ] **Test the Update button end to end.** Needs a newer release than the
   installed one, and the repository must be reachable (see "make public").
-- [ ] **Make the repository public** when it is ready to share. Ready since 2026-12-11: no personal data or secrets in the files or history, noncommercial license, no file over 100 MB; waiting for the owner. Until then nobody
+- [x] **Make the repository public.** Done on 2026-12-11, after checking that the files and history hold no personal data or secrets, the license forbids commercial use and no file is over 100 MB. Until then nobody
   else can install it and the update check finds nothing. Only when the owner says so.
 - [x] **Run it on Fedora and Arch.** Done in containers (Fedora 45, Arch): the install.sh package lists install, `WebKit-6.0.typelib` is there, and the tests pass, including the window in both languages and the scene in WebKitGTK on a virtual X display. Not run on a real Fedora/Arch desktop. The package names in `install.sh` are checked,
   but the app has only been run on Ubuntu 24.04 (GNOME, X11). A virtual machine
