@@ -24,11 +24,12 @@ jobs:
           sudo apt-get install -y python3-gi python3-gi-cairo python3-xlib \
             gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-webkit-6.0 \
             gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-good \
-            python3-tk python3-pil xvfb
+            python3-tk python3-pil xvfb dbus
 
       - name: Live Desktop
         working-directory: Live-Desktop-Solar-System
-        run: xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -t . -v
+        # the app is a GApplication: it needs a session bus, which the machine lacks
+        run: dbus-run-session -- xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -t . -v
 
       - name: MonitorOSD
         if: always()
