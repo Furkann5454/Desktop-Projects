@@ -40,6 +40,10 @@ jobs:
             mingw-w64-ucrt-x86_64-pyinstaller
             mingw-w64-ucrt-x86_64-pyinstaller-hooks-contrib
 
+      - name: Tests
+        working-directory: Keyboard-RGB
+        run: python -m unittest discover -s tests -t . -v
+
       - name: Build
         working-directory: Keyboard-RGB
         run: |

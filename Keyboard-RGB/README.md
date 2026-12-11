@@ -160,6 +160,22 @@ wrong EC address can change fan or battery settings.
   keyboard into its custom (direct) mode. While the app runs, OpenRGB's own
   effects on those keyboards are overridden.
 
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+They need no keyboard, no OpenRGB and no window: every text has a Turkish
+translation, the window and the service list the same modes, backgrounds and
+layouts, the preview keys do not overlap, keyboards are found in
+`/proc/bus/input/devices` (a laptop's own and a USB keyboard; not a mouse with
+keys or a virtual keyboard), and the music mode's level and beats. They run on
+Ubuntu and Windows on every change (GitHub Actions); the Windows build also
+runs the packaged app's self-test.
+
+The version is in `VERSION`; releases are tagged `keyboard-rgb-vX.Y`.
+
 ## License
 
 Free for noncommercial use; commercial use is not allowed. PolyForm

@@ -1,0 +1,41 @@
+# Runs every project's tests on Ubuntu 24.04 LTS. Live Desktop's window and
+# solar system scene tests run on a virtual X display (Xvfb); there is no
+# monitor, RGB keyboard or sound card on the machine.
+name: Tests on Ubuntu
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-gi python3-gi-cairo python3-xlib \
+            gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-webkit-6.0 \
+            gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-good \
+            python3-tk python3-pil xvfb
+
+      - name: Live Desktop
+        working-directory: Live-Desktop-Solar-System
+        run: xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -t . -v
+
+      - name: MonitorOSD
+        if: always()
+        working-directory: MonitorOSD
+        run: /usr/bin/python3 -m unittest discover -s tests -t . -v
+
+      - name: Keyboard RGB
+        if: always()
+        working-directory: Keyboard-RGB
+        run: /usr/bin/python3 -m unittest discover -s tests -t . -v
