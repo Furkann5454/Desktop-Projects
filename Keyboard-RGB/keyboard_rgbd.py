@@ -623,10 +623,15 @@ def hsv(h, s=1.0, v=1.0):
 
 
 class Audio:
-    """Listens to the system's audio output (the speaker monitor)."""
+    """Listens to the system's audio output (the speaker monitor).
+
+    Linux: records it with pw-record. Windows: reads the peak meter of the
+    default speakers (the one behind Windows' volume bars), so nothing is
+    recorded; see WinMeter."""
 
     def __init__(self):
         self.proc = None
+        self.meter = None    # Windows: WinMeter while the music mode is on
         self.level = 0.0
         self.peak = 0.05
         self.beat = 0.0
@@ -636,7 +641,16 @@ class Audio:
     def files(self):
         return [self.proc.stdout] if self.proc else []
 
+    @property
+    def available(self):
+        """False when the audio output cannot be heard (no speakers, no PipeWire)."""
+        return bool(self.meter and self.meter.ok) if WINDOWS else True
+
     def start(self):
+        if WINDOWS:
+            if not self.meter:
+                self.meter = WinMeter()
+            return
         if self.proc:
             return
         try:
@@ -649,6 +663,9 @@ class Audio:
         os.set_blocking(self.proc.stdout.fileno(), False)
 
     def stop(self):
+        if self.meter:
+            self.meter.close()
+            self.meter = None
         if self.proc:
             self.proc.terminate()
             try:
@@ -659,6 +676,9 @@ class Audio:
         self.level = 0.0
 
     def read(self, ready):
+        if self.meter:
+            self.feed(self.meter.peak())
+            return
         if not self.proc or self.proc.stdout not in ready:
             if self.proc and self.proc.poll() is not None:
                 self.proc = None   # it exited: it restarts on the next frame
@@ -674,7 +694,10 @@ class Audio:
         samples.frombytes(data[:len(data) // 2 * 2])
         if not samples:
             return
-        rms = math.sqrt(sum(s * s for s in samples) / len(samples)) / 32768
+        self.feed(math.sqrt(sum(s * s for s in samples) / len(samples)) / 32768)
+
+    def feed(self, rms):
+        """Turns a loudness (0..1) into the level and beats the music mode shows."""
         # Automatic gain: the peak falls slowly, so quiet audio still shows
         self.peak = max(rms, self.peak * 0.995, 0.01)
         level = min(1.0, rms / self.peak)
@@ -683,6 +706,88 @@ class Audio:
             self.beat = 1.0
         self.avg = self.avg * 0.9 + level * 0.1
         self.level = max(level, self.level * 0.85)
+
+
+class WinMeter:
+    """Windows: the peak level of the default speakers, from Windows' own audio
+    meter (IAudioMeterInformation, called through its COM table with ctypes).
+    The default speakers are looked up again every few seconds, so plugging
+    in headphones is followed."""
+
+    REOPEN = 5.0   # seconds between looking up the default speakers
+
+    def __init__(self):
+        import ctypes
+        self.ctypes = ctypes
+        ctypes.windll.ole32.CoInitializeEx(None, 0)   # COINIT_MULTITHREADED
+        self.enum = self.device = self.meter = None
+        self.opened = 0.0
+        self.ok = False
+        self.open()
+
+    def guid(self, text):
+        c = self.ctypes
+        g = (c.c_byte * 16)()
+        c.oledll.ole32.CLSIDFromString(c.c_wchar_p("{" + text + "}"), c.byref(g))
+        return g
+
+    def call(self, obj, index, *args):
+        """Calls method number `index` of a COM object; raises OSError when it fails."""
+        c = self.ctypes
+        table = c.cast(c.cast(obj, c.POINTER(c.c_void_p))[0], c.POINTER(c.c_void_p))
+        types = [c.c_void_p] + [type(a) if isinstance(a, c._SimpleCData) else c.c_void_p
+                                for a in args]
+        return c.WINFUNCTYPE(c.HRESULT, *types)(table[index])(obj, *args)
+
+    def release(self, obj):
+        if obj:
+            self.call(obj, 2)   # IUnknown::Release
+
+    def open(self):
+        c = self.ctypes
+        self.close()
+        self.opened = time.monotonic()
+        try:
+            enum = c.c_void_p()
+            c.oledll.ole32.CoCreateInstance(
+                self.guid("BCDE0395-E52F-467C-8E3D-C4579291692E"), None, 0x17,   # CLSCTX_ALL
+                self.guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), c.byref(enum))
+            self.enum = enum
+            device = c.c_void_p()
+            # IMMDeviceEnumerator::GetDefaultAudioEndpoint(eRender, eMultimedia)
+            self.call(enum, 4, c.c_int(0), c.c_int(1), c.byref(device))
+            self.device = device
+            meter = c.c_void_p()
+            # IMMDevice::Activate(IID_IAudioMeterInformation, CLSCTX_ALL, NULL)
+            self.call(device, 3, c.byref(self.guid("C02216F6-8C67-4B5B-9D00-D008E73E0064")),
+                      c.c_uint(0x17), None, c.byref(meter))
+            self.meter = meter
+            self.ok = True
+        except OSError:   # no speakers (or no audio service): the music mode stays dark
+            self.close()
+
+    def peak(self):
+        """The current peak (0..1); 0 when there are no speakers."""
+        if time.monotonic() - self.opened > self.REOPEN:
+            self.open()
+        if not self.meter:
+            return 0.0
+        value = self.ctypes.c_float()
+        try:
+            self.call(self.meter, 3, self.ctypes.byref(value))   # GetPeakValue
+        except OSError:
+            self.close()
+            return 0.0
+        return value.value
+
+    def close(self):
+        for obj in (self.meter, self.device, self.enum):
+            try:
+                self.release(obj)
+            except OSError:
+                pass
+        self.enum = self.device = self.meter = None
+        self.ok = False
 
 
 class Daemon:
@@ -930,8 +1035,8 @@ class Daemon:
             a.beat = max(0.0, a.beat - dt * 4)
             base = mix(c1, c2, a.level)
             rgb = mix(scale(base, 0.08 + 0.92 * a.level), [255, 255, 255], a.beat * 0.35)
-            self.info = ("Music mode is not available on Windows yet" if WINDOWS
-                         else "Volume " + "▮" * round(a.level * 10))
+            self.info = ("Volume " + "▮" * round(a.level * 10) if a.available
+                         else "No sound output found")
 
         elif mode == "fire":
             # Flickering flame: random soft changes between red, orange and yellow

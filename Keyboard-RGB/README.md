@@ -93,7 +93,8 @@ The same commands as on Linux work with `KeyboardRGB.exe status`, and so on.
 
 On Windows:
 
-- The music mode is not available yet.
+- The music mode follows Windows' own level meter of the default speakers
+  (nothing is recorded); with no speakers it says *No sound output found*.
 - The screen color mode has not been tested.
 - The package is checked on every change by an automatic test on Windows
   (GitHub Actions): the app starts, its service answers, a key press reaches

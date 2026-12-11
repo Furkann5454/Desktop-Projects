@@ -139,7 +139,7 @@ TR = {
     "Color cycle": "Renk döngüsü", "Key ripples": "Tuşlara tepki",
     "Expand / collapse": "Aç / kapat",
     "Service not responding": "Servis yanıt vermiyor",
-    "Music mode is not available on Windows yet": "Müzik modu Windows'ta henüz yok",
+    "No sound output found": "Ses çıkışı bulunamadı",
     "keyboard-rgb service is not running": "keyboard-rgb servisi çalışmıyor",
     "Keyboards showing the color: ": "Rengi gösteren klavyeler: ",
     # info lines from the service
@@ -1692,7 +1692,12 @@ def gui(start_hidden=False, selftest=None):
             return False
 
         def selftest_finish(self, win):
-            st = send()
+            # the music mode for a moment: on Windows this opens the speakers' meter
+            mode = send()["mode"]
+            send({"mode": "music"})
+            time.sleep(0.5)
+            music = send()
+            st = send({"mode": mode})
             # let GTK finish laying out the window first: drawing a window
             # that still waits for its size draws nothing
             while Gtk.events_pending():
@@ -1704,6 +1709,7 @@ def gui(start_hidden=False, selftest=None):
             press = win.got_press if WINDOWS else None   # Linux: needs the root gate
             lines = [f"platform: {sys.platform}", f"service: mode {st['mode']}",
                      f"keyboards: {st.get('keyboards')}", f"info: {st.get('info')}",
+                     f"music: {music.get('info')}",
                      f"window: {alloc.width}x{alloc.height}",
                      f"key press: {'skipped' if press is None else press}"]
             with open(selftest + ".txt", "w") as f:
