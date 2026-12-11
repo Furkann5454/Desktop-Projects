@@ -498,18 +498,18 @@ def gui(start_hidden=False, selftest=None):
     }
     .mode-name { font-size: 11px; font-weight: 600; }
     .mode-num { font-size: 9px; opacity: 0.45; }
-    .section-title { font-family: "Ubuntu Sans Condensed"; font-weight: 700; font-size: 12px;
+    .section-title { font-family: "Ubuntu Sans Condensed", "Segoe UI", sans-serif; font-weight: 700; font-size: 12px;
                      opacity: 0.6; letter-spacing: 2px; }
     .section-button { padding: 0 4px 0 0; min-height: 0; }
     .description { opacity: 0.75; }
-    .info { font-family: "Ubuntu Sans Condensed"; font-weight: 700; letter-spacing: 1px; }
+    .info { font-family: "Ubuntu Sans Condensed", "Segoe UI", sans-serif; font-weight: 700; letter-spacing: 1px; }
     /* settings cards and background previews (glass) */
     .glass-card { border-radius: 14px; padding: 10px 12px;
                   border: 1px solid alpha(currentColor, 0.10);
                   border-top-color: alpha(currentColor, 0.30);
                   background: linear-gradient(to bottom, alpha(currentColor, 0.10),
                                               alpha(currentColor, 0.03)); }
-    .card-title { font-family: "Ubuntu Sans Condensed"; font-weight: 700; font-size: 10px;
+    .card-title { font-family: "Ubuntu Sans Condensed", "Segoe UI", sans-serif; font-weight: 700; font-size: 10px;
                   letter-spacing: 2px; opacity: 0.6; }
     .backdrop-tile { border-radius: 10px; padding: 3px; border: 1px solid alpha(currentColor, 0.15);
                      background: alpha(currentColor, 0.04); }
@@ -1693,6 +1693,10 @@ def gui(start_hidden=False, selftest=None):
 
         def selftest_finish(self, win):
             st = send()
+            # let GTK finish laying out the window first: drawing a window
+            # that still waits for its size draws nothing
+            while Gtk.events_pending():
+                Gtk.main_iteration()
             alloc = win.get_allocation()
             img = cairo.ImageSurface(cairo.FORMAT_ARGB32, alloc.width, alloc.height)
             win.draw(cairo.Context(img))
