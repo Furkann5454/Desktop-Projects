@@ -28,7 +28,11 @@ jobs:
 
       - name: Live Desktop
         working-directory: Live-Desktop-Solar-System
-        # the app is a GApplication: it needs a session bus, which the machine lacks
+        # the app is a GApplication: it needs a session bus, which the machine lacks.
+        # WebKit's sandbox cannot start on GitHub's machines (no user namespaces);
+        # the tests load only the scene from this repository.
+        env:
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1"
         run: dbus-run-session -- xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -t . -v
 
       - name: MonitorOSD
