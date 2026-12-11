@@ -46,6 +46,8 @@ The preview has Turkish Q and US layouts, with or without a numpad
   Ubuntu). Tested on Ubuntu 24.04 (GNOME, X11).
 - For most keyboards: OpenRGB 0.5 or newer, with the SDK server started
   (`openrgb --server`, or **SDK Server > Start Server** in its window).
+  OpenRGB needs its udev rules to reach keyboards without root; see
+  https://openrgb.org/udev.
 - Music mode: PipeWire (`pw-record`), the default on Ubuntu 22.10 and later.
 - Screen color mode: an X11 session (Wayland does not let apps read the screen
   this way).
@@ -117,8 +119,8 @@ wrong EC address can change fan or battery settings.
 
 ## Known limits
 
-- The OpenRGB connection was checked against a stand-in server written from
-  OpenRGB's protocol description, not yet against OpenRGB itself.
+- The OpenRGB connection was tested with OpenRGB 1.1 and its debug (simulated)
+  keyboards, not yet with a real keyboard through OpenRGB.
 - One color for the whole keyboard; no per-key effects.
 - The OpenRGB connection uses OpenRGB's SDK protocol version 0 and puts each
   keyboard into its custom (direct) mode. While the app runs, OpenRGB's own
