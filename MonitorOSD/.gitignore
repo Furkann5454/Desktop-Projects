@@ -1,4 +1,4 @@
-# Windows'ta ayarlar ve günlük uygulama klasöründe oluşur (Linux'ta ~/.config/monitorosd)
+# On Windows the settings and the log are created in the app folder (on Linux in ~/.config/monitorosd)
 config.json
 learned.json
 monitorosd.log
