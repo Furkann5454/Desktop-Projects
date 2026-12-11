@@ -16,9 +16,10 @@ def open_window(language):
                    XDG_CACHE_HOME=os.path.join(home, "cache"), XDG_DATA_HOME=os.path.join(home, "data"))
         out = subprocess.run([sys.executable, os.path.join(HERE, "window_check.py"), language],
                              env=env, capture_output=True, text=True, timeout=60)
-    if out.returncode:
-        raise AssertionError(out.stderr[-2000:])
-    return json.loads(out.stdout.strip().splitlines()[-1])
+    shown = json.loads(out.stdout.strip().splitlines()[-1]) if out.stdout.strip() else {}
+    if out.returncode or "title" not in shown:   # crashed, or no window within 30 s
+        raise AssertionError("the window did not open:\n" + out.stderr[-2000:])
+    return shown
 
 
 @unittest.skipUnless(HAS_DISPLAY, "needs a graphical session")
