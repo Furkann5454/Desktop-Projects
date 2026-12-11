@@ -18,6 +18,7 @@ import tkinter as tk
 from ctypes import wintypes
 
 import controls
+import models
 from display import DisplayError
 from i18n import t
 
@@ -259,15 +260,19 @@ class Learner:
 
     # ---- live watching ---------------------------------------------------------------
     def _connect(self):
+        # With several monitors: the first one whose menu is known (models.py), else the first that answers.
+        answering = []
         for display in ddc.find_displays():
-            if self.display is None:
-                try:
-                    display.probe()
-                    self.display = display
-                    continue
-                except DisplayError:
-                    pass
-            display.close()
+            try:
+                display.probe()
+                answering.append(display)
+            except DisplayError:
+                display.close()
+        known = [d for d in answering if models.monitor(d.name).get("osd_menu")]
+        self.display = (known or answering or [None])[0]
+        for display in answering:
+            if display is not self.display:
+                display.close()
         if self.display is None:
             self.live.configure(text=t("No monitor found (DDC/CI). Close the tool and open it again."), fg=RED)
             return

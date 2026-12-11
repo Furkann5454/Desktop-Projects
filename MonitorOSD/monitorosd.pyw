@@ -95,6 +95,8 @@ class App:
         self._audio_checked = 0.0        # when the default audio output was last asked for
         # Screen shown in the panel: "monitor" (DDC/CI) | "laptop" (the laptop's own screen, through the OS)
         self.screen = "monitor"
+        self.monitors = []               # [(key, label)] of the monitors that answer over DDC/CI
+        self.monitor_key = None          # the selected one (panel, hotkeys and profiles work on it)
         self._rates = None               # refresh rates the panel was built with (rebuilt when they change)
         self._unavailable_rates = []
         self._rates_checked = 0.0
@@ -190,9 +192,23 @@ class App:
         return self.device if self.connected else None
 
     def _screens(self):
-        # In desk order: laptop on the left, monitor on the right.
+        # In desk order: laptop on the left, then the monitors.
         items = [("laptop", t("Laptop"))] if self.laptop.present else []
-        return items + [("monitor", self.cfg["display_name"] or self.name or t("Monitor"))]
+        if not self.monitors:
+            return items + [("monitor", self.cfg["display_name"] or self.name or t("Monitor"))]
+        if len(self.monitors) == 1 and self.cfg["display_name"]:
+            return items + [("monitor:" + self.monitors[0][0], self.cfg["display_name"])]
+        return items + [("monitor:" + key, label) for key, label in self.monitors]
+
+    def _current(self):
+        """Key of the screen selected in the switcher."""
+        if self.screen == "laptop" or not self.monitors:
+            return self.screen
+        return "monitor:" + (self.monitor_key or self.monitors[0][0])
+
+    def _single_monitor(self):
+        """The screen layout choices (with pictures) are for a laptop with one monitor."""
+        return self.laptop.present and len(self.monitors) <= 1
 
     def _build_panel(self):
         """(Re)builds the panel for the selected screen; position and visibility are kept."""
@@ -205,7 +221,7 @@ class App:
         extra = models.monitor(self.name).get("extra_rates", ()) if self.screen == "monitor" and device else ()
         self._unavailable_rates = [r for r in extra if r not in self._rates]
         self._rates_checked = time.monotonic()
-        self._built_screens = self._screens()
+        self._built_screens = (self._screens(), self._current())
         laptop_screen = self.screen == "laptop"
         old, visible, position = self.panel, False, None
         if old:
@@ -215,17 +231,19 @@ class App:
             position = old._position or (old.winfo_x(), old.winfo_y()) if visible else old._position
         if laptop_screen:
             pages = controls.laptop_pages(self._resolutions)
+            if not self._single_monitor():
+                pages = [p._replace(controls=[c for c in p.controls if c is not controls.PROJECTION]) for p in pages]
         else:
             pages = controls.pages(self.cfg)
-            if self.laptop.present:      # screen layout (with pictures) on the monitor's first page too
+            if self._single_monitor():   # screen layout (with pictures) on the monitor's first page too
                 pages[0] = pages[0]._replace(controls=pages[0].controls + [controls.PROJECTION])
         self.panel = ui.Panel(self.root, self.cfg, pages,
                               self.fonts, self.scale, self, hint=self._hint, warning=self._warning,
                               icon=os.path.join(config.app_dir(), "monitor.ico"),
-                              monitors=self._screens(), current=self.screen,
+                              monitors=self._screens(), current=self._current(),
                               refresh=controls.refresh_control(self._rates, self._unavailable_rates),
                               unavailable_rates=self._unavailable_rates, profiles=not laptop_screen,
-                              title=t("Laptop screen") if laptop_screen else None,
+                              title=t("Laptop screen") if laptop_screen else dict(self._screens()).get(self._current()),
                               hdr_control=controls.HDR_SWITCH if WINDOWS or hdr.available() else None,
                               info=models.PANELS.get(self.laptop.model, self.laptop.model)
                               if laptop_screen else None)
@@ -241,14 +259,24 @@ class App:
 
     def switch_monitor(self, key):
         """Called from the screen switcher in the title bar."""
-        if key != self.screen:
-            self.screen = key
-            log.info("screen shown in the panel: %s", key)
+        if key == self._current():
+            return
+        log.info("screen shown in the panel: %s", key)
+        if key == "laptop":
+            self.screen = "laptop"
             self._build_panel()
-            if key == "laptop":
-                self.laptop.refresh()
-            else:
-                self.controller.refresh()
+            self.laptop.refresh()
+            return
+        self.screen = "monitor"
+        monitor = key.split(":", 1)[1] if ":" in key else None
+        if monitor and monitor != self.monitor_key:
+            self.monitor_key = monitor
+            self.values = {}             # the other monitor's values until this one's are read
+            self._end_guard()
+            self.controller.select(monitor)
+        else:
+            self.controller.refresh()
+        self._build_panel()
 
     def _on_laptop(self, state):
         self._render()                   # if the laptop was just found, _render builds the switcher
@@ -309,7 +337,7 @@ class App:
     def _render(self):
         now = time.monotonic()
         # The panel is rebuilt if the screens in the switcher or the refresh rate options changed.
-        if self._screens() != self._built_screens:
+        if (self._screens(), self._current()) != self._built_screens:
             self._build_panel()
             return
         if now - self._rates_checked > 2:
@@ -324,7 +352,7 @@ class App:
                 return
         if self.screen == "laptop":
             device = self._screen_device()
-            values = {"projection": sysinfo.projection(self.laptop.model)}
+            values = {"projection": sysinfo.projection(self.laptop.model)} if self._single_monitor() else {}
             if self.laptop.brightness is not None:
                 values["brightness"] = self.laptop.brightness
             if self._timeout is not None:
@@ -357,7 +385,7 @@ class App:
         values.pop("hdr", None)
         if mode:
             values["orientation"] = sysinfo.orientation(self.device)
-        if self.laptop.present:
+        if self._single_monitor():
             values["projection"] = sysinfo.projection(self.laptop.model)
         self._hdr_state(self.device if self.connected else None, values, off_hint="")
         self.panel.render(self.connected, self.name, values, self.error)
@@ -418,6 +446,9 @@ class App:
     def _on_display(self, state):
         self.connected, self.name, self.error = state["connected"], state["name"], state["error"]
         self.device = state.get("device")
+        self.monitors = state.get("monitors", [])
+        if self.connected:
+            self.monitor_key = state.get("key")
         if self.connected:
             self.description = state.get("description") or ""
             if controls.set_monitor(self.name, state.get("caps")):
@@ -426,6 +457,7 @@ class App:
                 self._build_panel()
                 self.tray.menu = self._menu()
                 self.tray.update_menu()
+                self.controller.refresh()    # this read used the previous monitor's list of settings
         fresh = {feature: pair[0] for feature, pair in state["values"].items()}
         recent = time.monotonic() - self._edited_at < 0.6
         if self.connected and recent:
@@ -442,12 +474,12 @@ class App:
     def _on_toggle(self):
         if self.panel.toggle():
             self._audio_checked = 0.0
-            self.controller.refresh()    # pick up changes made with the joystick
+            self.controller.rescan()     # pick up changes made with the joystick and new monitors
 
     def _on_show(self):
         self._audio_checked = 0.0        # headphones/output may have changed: ask right away
         self.panel.show()
-        self.controller.refresh()
+        self.controller.rescan()         # a monitor may have been plugged in or out
 
     def _on_profile(self, index):
         self.apply_profile(index)

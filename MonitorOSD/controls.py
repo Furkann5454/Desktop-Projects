@@ -254,7 +254,7 @@ HDR_VIDEO = _choice("hdr_video", t("HDR VIDEO STREAMING"), 0, [("ON", 1), ("OFF"
 # Windows' HDR switch (Settings > Display > Use HDR); on the first page of both screens.
 HDR_SWITCH = _choice("hdr", "HDR", 0, [("ON", 1), ("OFF", 0)], inline=True)
 
-SCREEN_TIMEOUT = _choice("screen_timeout", t("TURN OFF SCREEN"), 0, [
+SCREEN_TIMEOUT = _choice("screen_timeout", t("SCREEN TIMEOUT"), 0, [
     (t("Never"), 0), (t("5 min"), 300), (t("10 min"), 600), (t("15 min"), 900), (t("30 min"), 1800),
 ], note=t("How long the computer stays idle before the screens turn off (Windows power plan; plugged in "
           "and on battery)."))

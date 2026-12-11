@@ -7,7 +7,7 @@ import sys
 DEFAULTS = {
     # Interface language: "auto" (follows the system), "en" or "tr". Also in the tray menu.
     "language": "auto",
-    # Name shown in the panel title. Empty: the monitor's hardware id (e.g. GBT2748).
+    # Name shown in the panel title when there is one monitor. Empty: the model name from the monitor.
     "display_name": "",
     # Brightness step for the hotkeys
     "brightness_step": 10,

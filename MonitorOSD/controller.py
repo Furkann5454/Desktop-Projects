@@ -5,6 +5,7 @@
   writes. While a slider is dragged a value goes out about every 150 ms, and the last one on release.
 - If a write or read fails (sleep, unplugged cable -> invalid handle) the monitors are enumerated
   again and it is tried once more.
+- Every monitor that answers over DDC/CI is kept; reads and writes go to the selected one (select()).
 """
 
 import logging
@@ -35,10 +36,15 @@ class Controller:
     def __init__(self, notify):
         """notify(state): called from the worker thread.
 
-        state = {"connected": bool, "name": str, "values": {feature: (current, max)}, "error": str|None}
+        state = {"connected": bool, "name": str, "values": {feature: (current, max)}, "error": str|None,
+                 "monitors": [(key, label)]}
         """
         self._notify = notify
-        self._display = None
+        self._display = None          # the selected monitor
+        self._displays = []           # every monitor that answered, in the order found
+        self._selected = None         # key of the selected monitor
+        self._caps = {}               # key -> capabilities (read once per monitor; slow)
+        self._rescan = False
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._pending = {}
@@ -54,6 +60,20 @@ class Controller:
     def set(self, feature, value):
         with self._lock:
             self._pending[feature] = value
+        self._wake.set()
+
+    def select(self, key):
+        """Selects the monitor the panel and the hotkeys work on, then reads its values."""
+        with self._lock:
+            self._selected = key
+            self._pending = {}
+            self._refresh = True
+        self._wake.set()
+
+    def rescan(self):
+        """Looks for monitors again (one may have been plugged in), then reads the values."""
+        with self._lock:
+            self._rescan = self._refresh = True
         self._wake.set()
 
     def refresh(self):
@@ -77,6 +97,12 @@ class Controller:
                     break
                 pending, self._pending = self._pending, {}
                 refresh, self._refresh = self._refresh, False
+                rescan, self._rescan = self._rescan, False
+                selected = self._selected
+            if rescan:
+                self._drop()
+            elif self._display is not None and _key(self._display) != selected:
+                self._display = next((d for d in self._displays if _key(d) == selected), self._display)
             started = time.monotonic()
             if pending:
                 self._write(pending)
@@ -87,23 +113,36 @@ class Controller:
         self._drop()
 
     def _connect(self):
-        """Picks the first monitor that answers over DDC."""
+        """Keeps every monitor that answers over DDC; selects the one selected before, else the first."""
         self._drop()
+        keys = set()
         for display in self._find():
-            if self._display is None:
-                try:
-                    display.probe()
-                    try:                        # which settings and options exist (if unknown, all are tried)
-                        display.caps = parse_capabilities(display.capabilities())
-                    except Exception as exc:    # garbled reply: carry on without capabilities
-                        log.info("capabilities string could not be read: %s", exc)
-                        display.caps = None
-                    self._display = display
-                    log.info("monitor found: %s (%s)", display.name, display.device)
-                    continue
-                except DisplayError:
-                    pass
-            display.close()
+            try:
+                display.probe()
+            except DisplayError:
+                display.close()
+                continue
+            key = base = _key(display)
+            number = 2
+            while key in keys:                  # two monitors of the same model on the same output name
+                key, number = "%s#%d" % (base, number), number + 1
+            keys.add(key)
+            display.key = key
+            if key not in self._caps:
+                try:                            # which settings and options exist (if unknown, all are tried)
+                    self._caps[key] = parse_capabilities(display.capabilities())
+                except Exception as exc:        # garbled reply: carry on without capabilities
+                    log.info("capabilities string could not be read: %s", exc)
+                    self._caps[key] = None
+                log.info("monitor found: %s (%s)", display.name, display.device)
+            display.caps = self._caps[key]
+            self._displays.append(display)
+        if self._displays:
+            with self._lock:
+                if self._selected not in keys:
+                    self._selected = _key(self._displays[0])
+                selected = self._selected
+            self._display = next(d for d in self._displays if _key(d) == selected)
         return self._display is not None
 
     @staticmethod
@@ -112,9 +151,20 @@ class Controller:
         return ddc.find_displays()
 
     def _drop(self):
-        if self._display is not None:
-            self._display.close()
-            self._display = None
+        for display in self._displays:
+            display.close()
+        self._displays = []
+        self._display = None
+
+    def _monitors(self):
+        """[(key, label)] of the monitors found; two of the same model get a number."""
+        labels = [d.description or d.name for d in self._displays]
+        result = []
+        for display, label in zip(self._displays, labels):
+            if labels.count(label) > 1:
+                label = "%s %d" % (label, labels[:len(result) + 1].count(label))
+            result.append((_key(display), label))
+        return result
 
     def _write(self, pending):
         error = NO_DISPLAY
@@ -129,7 +179,7 @@ class Controller:
                 log.warning("write failed, scanning the monitors again: %s", exc)
                 error = WRITE_FAILED
                 self._drop()
-        self._notify({"connected": False, "name": "", "values": {}, "error": error})
+        self._notify({"connected": False, "name": "", "values": {}, "error": error, "monitors": []})
 
     def _read_all(self):
         error = NO_DISPLAY
@@ -159,6 +209,12 @@ class Controller:
                     log.info("%s not supported: %s", feature, exc)
             self._notify({"connected": True, "name": self._display.name, "device": self._display.device,
                           "description": getattr(self._display, "description", ""),
-                          "caps": self._display.caps, "values": values, "error": None})
+                          "caps": self._display.caps, "values": values, "error": None,
+                          "key": _key(self._display), "monitors": self._monitors()})
             return
-        self._notify({"connected": False, "name": "", "values": {}, "error": error})
+        self._notify({"connected": False, "name": "", "values": {}, "error": error, "monitors": []})
+
+
+def _key(display):
+    """Stable name of a monitor across rescans: model + the output it is on."""
+    return getattr(display, "key", None) or "%s@%s" % (display.name, display.device)

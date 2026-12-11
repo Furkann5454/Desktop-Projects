@@ -13,9 +13,13 @@ English and Turkish (tray menu **Language**).
 
 - Monitor settings over DDC/CI. The app reads the monitor's capabilities string
   and shows only the settings, input sources, colour temperatures and languages
-  that monitor reports.
+  that monitor reports. Refresh rates and resolutions come from the OS, so any
+  resolution and refresh rate works.
+- Several monitors: each monitor that answers over DDC/CI gets its own tab in
+  the panel title. The hotkeys and profiles work on the monitor selected there.
 - Laptop screen brightness
-- Refresh rate and screen layout (GNOME's Super+P / Windows' Win+P choices)
+- Refresh rate and screen layout (GNOME's Super+P / Windows' Win+P choices; the
+  layout choices show for a laptop with one monitor)
 - Profiles: saved sets of values (for example Day, Night, Film), one click or a
   hotkey to switch
 - Hotkeys: Ctrl+Alt+↑/↓ brightness, Ctrl+Alt+P next profile
@@ -99,7 +103,8 @@ listed in `models.py`.
 - Ubuntu 24.04, GNOME 46, X11, with a Gigabyte G27Q20 over HDMI and a laptop
   with an AMD GPU: all settings read, brightness and hotkeys, refresh rate,
   laptop brightness, tray menu, capabilities string.
-- **Not tested:** Wayland, other monitor models, the learning tool on Linux,
+- **Not tested:** Wayland, other monitor models, more than one monitor on real
+  hardware (checked with simulated monitors only), the learning tool on Linux,
   switching the screen layout for real (the layouts were only checked with
   GNOME's verify-only mode), switching inputs.
 - **Windows is not tested in this version.** The Windows modules come from a
